@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>M252 Krynki</title>
+<meta name="theme-color" content="#0f1311">
+<link rel="stylesheet" href="lib/leaflet.css">
+<link rel="stylesheet" href="lib/fonts.css">
+<style>
+/* Layout: full-bleed 2D map; floating dark panels (layers top-left, fire panel right / bottom sheet on phones). Single dark look on purpose: used beside the game. */
+:root{
+  --bg:#0c0f0d; --panel:rgba(16,20,18,.95); --panel-solid:#101412; --line:#29312c; --line2:#38423c;
+  --fg:#e9ede7; --muted:#8b968f; --dim:#5d6862; --ink:#000; --halo:#0e110f;
+  --accent:#d8d64a; --accent-bg:#45441a; --accent-line:#6d6b22;
+  --target:#ef5b4c; --target-soft:#ffb3ab; --user:#b48cff; --warn:#e6a54d;
+  --ui:"Roboto Condensed","Arial Narrow",system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:500 15px/1.35 var(--ui);overflow:hidden}
+#map{position:fixed;inset:0;background:var(--bg)}
+#grid{position:fixed;inset:0;pointer-events:none;z-index:450}
+button{font:600 13px var(--ui);letter-spacing:.02em;color:var(--fg);background:rgba(255,255,255,.03);border:1px solid var(--line2);border-radius:4px;padding:7px 10px;cursor:pointer;touch-action:manipulation}
+button:hover{border-color:var(--muted)}
+button.primary{background:var(--accent-bg);border-color:var(--accent-line);color:var(--accent)}
+button.primary:hover{border-color:var(--accent)}
+button.armed{border-color:var(--accent);color:var(--accent)}
+input{width:100%;min-width:0;font:600 16px var(--mono);background:rgba(0,0,0,.35);color:var(--fg);border:1px solid var(--line2);border-radius:4px;padding:8px 9px}
+input::placeholder{color:var(--dim);font-weight:400}
+input:focus,button:focus-visible{outline:1px solid var(--accent);outline-offset:0;border-color:var(--accent)}
+input[type=number]{-moz-appearance:textfield} input::-webkit-outer-spin-button,input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+input.bad{border-color:var(--target)}
+.cap{font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.12em;color:var(--muted)}
+.cap b{color:var(--accent);font-weight:600}
+.kbd{font:500 11px var(--mono);border:1px solid var(--line2);border-radius:3px;padding:0 4px;color:var(--fg)}
+.seg{display:flex;border:1px solid var(--line2);border-radius:5px;padding:2px;gap:2px;background:rgba(0,0,0,.25)}
+.seg button{border:1px solid transparent;background:none;font:500 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:6px 10px;flex:1}
+.seg button.on{border-color:var(--accent-line);background:var(--accent-bg);color:var(--accent)}
+/* top bar */
+.bar{position:fixed;left:0;right:0;top:0;z-index:900;display:flex;align-items:flex-end;gap:18px;padding:calc(8px + env(safe-area-inset-top,0px)) calc(14px + env(safe-area-inset-right,0px)) 12px calc(14px + env(safe-area-inset-left,0px));background:linear-gradient(rgba(9,11,10,.95),rgba(9,11,10,.7) 70%,rgba(9,11,10,0));pointer-events:none}
+.bar>*{pointer-events:auto}
+.brand{display:flex;align-items:center;gap:10px;padding-right:16px;border-right:1px solid var(--line)}
+.logo{width:32px;height:32px;border-radius:50%;border:2px solid var(--fg);display:grid;place-items:center;font:600 11px var(--mono)}
+.brand b{display:block;font:700 15px var(--ui);letter-spacing:.06em}
+.brand span{font:500 10px var(--mono);letter-spacing:.12em;color:var(--muted);text-transform:uppercase}
+.brand b span.full{font:inherit;letter-spacing:inherit;color:inherit;text-transform:none}
+.bar .grp{display:grid;gap:3px}
+.bar .sp{flex:1}
+/* floating panels */
+.float{position:fixed;z-index:850;background:var(--panel);border:1px solid var(--line);border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,.45)}
+.fhead{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);font:700 15px var(--ui);cursor:pointer;user-select:none}
+.fhead .chev{width:22px;height:22px;border:1px solid var(--line2);border-radius:4px;display:grid;place-items:center;font-size:11px;color:var(--muted);transition:transform .15s}
+.float.closed .chev{transform:rotate(-90deg)}
+.float.closed .fbody,#lay.closed .fbody,#pan.closed .fbody{display:none}
+.float.closed .fhead{border-bottom:0}
+#lay{left:calc(14px + env(safe-area-inset-left,0px));top:calc(72px + env(safe-area-inset-top,0px));width:196px}
+#lay .fbody{padding:8px 12px 10px;display:grid;gap:7px}
+#lay label{display:flex;align-items:center;gap:8px;font:500 14px var(--ui);cursor:pointer}
+#lay input{width:14px;height:14px;accent-color:var(--accent)}
+#pan{right:calc(14px + env(safe-area-inset-right,0px));top:calc(72px + env(safe-area-inset-top,0px));bottom:calc(14px + env(safe-area-inset-bottom,0px));width:356px;display:flex;flex-direction:column}
+#pan .fbody{overflow-y:auto;flex:1;display:flex;flex-direction:column;min-height:0}
+#pan.closed{bottom:auto}
+#pan:not(.closed) #hdrSol{display:none}
+.sec{padding:12px;border-bottom:1px solid var(--line);display:grid;gap:8px}
+.sol{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+.sol>div{min-width:0}
+.sol .u{white-space:nowrap}
+#oTofBox{cursor:pointer;border-radius:4px;margin:-3px -5px;padding:3px 5px;user-select:none;-webkit-user-select:none}
+#oTofBox:hover{background:rgba(255,255,255,.04)}
+#oTofBox.run{background:rgba(239,91,76,.12)} #oTofBox.run .v{color:var(--target-soft)}
+#oTofBox.boom{background:rgba(239,91,76,.35)} #oTofBox.boom .v{color:#fff}
+.leaflet-tooltip.tl{background:rgba(14,17,15,.9);color:var(--fg);border:1px solid rgba(239,91,76,.6);border-radius:4px;font:600 11px var(--mono);box-shadow:none;padding:2px 6px;white-space:nowrap}
+.leaflet-tooltip.tl:before{display:none}
+.leaflet-tooltip.tl b{color:var(--accent);font-weight:600}
+.sol .v{font:600 30px/1 var(--mono);font-variant-numeric:tabular-nums;margin-top:4px}
+.sol .v.acc{color:var(--accent)}
+.sol .u{font:400 11px var(--mono);color:var(--muted);margin-top:3px}
+.line{font:400 12px var(--mono);color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 12px}
+.line b{color:var(--fg);font-weight:600}
+.msg{font:500 13px var(--ui);color:var(--warn)}
+.msg:empty{display:none}
+.xy{display:grid;grid-template-columns:minmax(0,1fr) 72px 38px}
+.xy input{border-radius:0}
+.xy input:first-child{border-radius:4px 0 0 4px}
+.xy input+input{border-left:0}
+.xy button{border-radius:0 4px 4px 0;border-left:0;padding:0;color:var(--muted)}
+.meta{font:400 12px var(--mono);color:var(--muted);display:flex;justify-content:space-between;gap:4px 8px;flex-wrap:wrap}
+.meta b{color:var(--fg);font-weight:600}
+.meta .w{color:var(--warn)}
+.btns{display:flex;gap:6px}
+.btns>*{flex:1}
+.rings{display:grid}
+.ring{display:grid;grid-template-columns:42px minmax(0,1fr) 54px 46px 36px;gap:6px;align-items:baseline;padding:6px 8px;border:1px solid transparent;border-radius:4px;font:400 12px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);cursor:pointer}
+.ring .n{color:var(--fg);font-weight:600}
+.ring .el{font-size:18px;font-weight:600;color:var(--fg);text-align:right}
+.ring.best{border-color:var(--accent-line);background:rgba(216,214,74,.08)}
+.ring.best .el,.ring.best .n{color:var(--accent)}
+.ring.na{opacity:.35;cursor:default}
+.line .ok{color:#86d391} .line .bad{color:var(--target-soft)} .line .w{color:var(--warn)}
+#prof{display:block;width:100%;height:92px;border:1px solid var(--line);border-radius:4px;background:rgba(0,0,0,.28)}
+.meta .ok{color:#86d391}
+.leaflet-image-layer.heat{image-rendering:pixelated}
+.pin.pos{border-color:#5fd1a8;color:#5fd1a8;font-size:11px;padding:2px 7px;cursor:pointer;border-width:1.5px}
+.pin.pos.ne{border-color:#e6a54d;color:#e6a54d}
+.leaflet-popup-content .pr{font:400 12px/1.5 var(--mono);color:var(--muted);margin-top:4px}
+.leaflet-popup-content .pr b{color:var(--fg);font-weight:600}
+.sub{display:grid;gap:8px}
+.shead{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:26px}
+.lockbtn{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.lockbtn svg{width:13px;height:13px}
+.lockbtn[aria-pressed="true"]{background:var(--accent-bg);border-color:var(--accent-line);color:var(--accent)}
+button.tiny{padding:4px 8px;font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+button.tiny.danger{border-color:var(--target);color:var(--target-soft)}
+button:disabled{opacity:.4;cursor:default}
+input:disabled{opacity:.55}
+.xy.two{grid-template-columns:minmax(0,1fr) 38px}
+#tSelRow{grid-template-columns:minmax(0,1fr) 72px;gap:8px;align-items:center}
+#tSelRow input{border-radius:4px}
+.tlist{display:grid;gap:2px;max-height:228px;overflow-y:auto}
+.trow{display:grid;grid-template-columns:24px minmax(0,1fr) 42px 40px 60px 22px;gap:6px;align-items:center;padding:5px 6px;border:1px solid transparent;border-radius:4px;font:400 12px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);cursor:pointer}
+.trow:hover{border-color:var(--line2)}
+.trow.sel{border-color:rgba(239,91,76,.55);background:rgba(239,91,76,.08)}
+.trow .num{height:20px;border-radius:10px;border:1.5px solid var(--target);color:var(--target-soft);display:grid;place-items:center;font-weight:600;font-size:11px}
+.trow.sel .num{background:var(--target);color:var(--bg)}
+.trow .g{color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trow .r{text-align:right}
+.trow .e{color:var(--fg);font-weight:600;text-align:right}
+.trow.sel .e{color:var(--accent)}
+.trow .x{border:0;background:none;padding:0;color:var(--dim);font-size:13px;line-height:1}
+.trow .x:hover{color:var(--target)}
+.tempty{font:400 12px var(--mono);color:var(--dim)}
+#sync{margin-left:auto;color:var(--dim)}
+#sync.ok{color:var(--muted)}
+#sync.warn{color:var(--warn)}
+.corr2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.corr2 label{display:grid;gap:3px}
+.hint{font:400 12px var(--mono);color:var(--muted);line-height:1.5}
+.hint:empty{display:none}
+.chk{display:grid;grid-template-columns:96px 88px minmax(0,1fr);gap:6px;align-items:center}
+.chk select{font:600 14px var(--mono);background:rgba(0,0,0,.35);color:var(--fg);border:1px solid var(--line2);border-radius:4px;padding:8px 6px;min-width:0}
+.chkout{font:600 20px var(--mono);color:var(--accent);text-align:right;font-variant-numeric:tabular-nums}
+.keys{padding:10px 12px;display:flex;flex-wrap:wrap;gap:6px 12px;font:400 11px var(--mono);color:var(--muted);margin-top:auto}
+details.more summary{cursor:pointer;list-style:none;font:500 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+details.more summary::-webkit-details-marker{display:none}
+details.more summary:before{content:"▸ "}
+details.more[open] summary:before{content:"▾ "}
+details.more[open] summary{margin-bottom:8px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font:11px var(--mono);width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:2px 5px;text-align:right;border-bottom:1px solid var(--line)} th{color:var(--muted);font-weight:500}
+td:first-child,th:first-child{text-align:left}
+/* bottom-left */
+.bl{position:fixed;left:calc(14px + env(safe-area-inset-left,0px));bottom:calc(14px + env(safe-area-inset-bottom,0px));z-index:800;display:grid;gap:10px;justify-items:start;pointer-events:none}
+.bl>*{pointer-events:auto}
+.tools{display:grid;gap:6px}
+.tools button{width:38px;height:38px;padding:0;font:600 17px var(--mono);background:var(--panel)}
+.title{font:700 44px/1 var(--ui);letter-spacing:-.01em;text-shadow:0 2px 10px rgba(0,0,0,.6);pointer-events:none}
+#cursor{font:500 13px var(--mono);color:var(--fg);text-shadow:0 1px 4px var(--ink);pointer-events:none;min-height:1.2em;font-variant-numeric:tabular-nums}
+/* map markers & labels */
+.pinwrap{width:0;height:0}
+.pin{font:700 13px var(--mono);padding:3px 9px;border-radius:12px;background:rgba(14,17,15,.92);border:2px solid var(--accent);color:var(--accent);white-space:nowrap;transform:translate(-50%,-50%);display:inline-block;box-shadow:0 2px 6px rgba(0,0,0,.5);cursor:grab}
+.pin.t{border-color:var(--target);color:var(--target-soft)}
+.pin.t.sel{background:var(--target);color:var(--bg)}
+.pin.t.dim{opacity:.8;border-width:1.5px;font-size:11px;padding:2px 7px}
+.pin.m.locked{background:var(--accent);color:var(--accent-fg);cursor:default}
+.lbl{position:relative;font:500 11px var(--mono);color:var(--fg);background:rgba(14,17,15,.84);border-left:2px solid var(--muted);padding:2px 6px;white-space:nowrap;display:inline-block;transform:translate(9px,-50%)}
+.lbl:before{content:"";position:absolute;left:-11px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--fg);box-shadow:0 0 0 1.5px var(--ink)}
+.lbl.user{border-left-color:var(--user)}
+.lbl.hq{border-left-color:#ffd24a}
+.lbl.hq:before{left:-15px;width:0;height:0;margin-top:-6px;border-radius:0;background:none;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:11px solid #ffd24a;box-shadow:none;filter:drop-shadow(0 0 1.5px #000)}
+.dotl{position:relative;font:500 10px var(--mono);color:var(--fg);text-shadow:0 0 3px var(--ink),0 0 2px var(--ink);white-space:nowrap;transform:translate(7px,-50%);display:inline-block}
+.dotl:before{content:"";position:absolute;left:-7px;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:#cfd6cf;box-shadow:0 0 0 1px var(--ink)}
+#map[data-z="-2"] .dotl,#map[data-z="-1"] .dotl,#map[data-z="0"] .dotl,#map[data-z="1"] .dotl{display:none}
+#map[data-z="-2"] .lbl,#map[data-z="-1"] .lbl{font-size:10px;padding:1px 4px}
+.leaflet-container{background:var(--bg);font-family:var(--ui);cursor:crosshair}
+.leaflet-tooltip.rl{background:rgba(14,17,15,.88);color:var(--accent);border:1px solid var(--accent-line);border-radius:10px;font:600 11px var(--mono);box-shadow:none;padding:1px 7px}
+.leaflet-tooltip.rl:before{display:none}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--panel-solid);color:var(--fg);border:1px solid var(--line);border-radius:6px}
+.leaflet-popup-content{margin:10px 12px;font:500 14px var(--ui)}
+.leaflet-popup-content .g{font:400 12px var(--mono);color:var(--muted)}
+.leaflet-popup-content button{margin:8px 6px 0 0}
+.leaflet-container a.leaflet-popup-close-button{color:var(--muted)}
+/* "я здесь" */
+dialog{background:var(--panel-solid);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:0;width:min(460px,calc(100vw - 20px));max-height:min(78dvh,680px);box-shadow:0 12px 40px rgba(0,0,0,.6)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+.dlg{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;max-height:min(78dvh,680px)}
+.dlg .fhead{cursor:default}
+.dlg .fhead .sp{flex:1}
+.dlg .search{padding:10px 12px;display:grid;gap:6px}
+.plist{overflow-y:auto}
+.pi{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);align-items:center}
+.pi .nm{font:600 15px var(--ui)}
+.pi .nm input{font:600 14px var(--ui);padding:4px 6px}
+.pi .gr{font:400 11px var(--mono);color:var(--muted)}
+.pi .bt{display:flex;gap:4px}
+.pi .bt button{padding:6px 9px;font-family:var(--mono)}
+.dlg footer{padding:10px 12px;border-top:1px solid var(--line);display:flex;gap:6px;flex-wrap:wrap}
+@media (prefers-reduced-motion:reduce){.fhead .chev{transition:none}}
+/* phone: fire panel becomes a bottom sheet; header tap collapses it to the solution only */
+@media (max-width:760px){
+  .bar{gap:10px;padding:calc(6px + env(safe-area-inset-top,0px)) calc(8px + env(safe-area-inset-right,0px)) 12px calc(8px + env(safe-area-inset-left,0px))}
+  .brand{padding-right:10px}
+  .brand span,.bar .grp .cap,.brand .logo,.brand .full{display:none}
+  .brand b{font-size:14px}
+  #bHere{white-space:nowrap}
+  #zIn,#zOut{display:none}
+  .seg button{padding:6px 7px;font-size:11px}
+  #bHere{padding:7px 8px}
+  #lay{top:calc(58px + env(safe-area-inset-top,0px));left:calc(8px + env(safe-area-inset-left,0px));width:auto}
+  #pan{left:0;right:0;bottom:0;top:auto;width:auto;max-height:56dvh;border-radius:10px 10px 0 0;padding-bottom:env(safe-area-inset-bottom,0px)}
+  #pan.closed{bottom:0}
+  #hdrSol{display:none}
+  #pan.closed .fbody{display:flex}
+  #pan.closed .fbody>.sec:not(.solsec){display:none}
+  #pan.closed #prof{display:none}
+  .keys{display:none}
+  .bl{left:calc(8px + env(safe-area-inset-left,0px));bottom:auto;top:calc(112px + env(safe-area-inset-top,0px))}
+  .title,#cursor{display:none}
+  .sol .v{font-size:27px}
+}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<canvas id="grid"></canvas>
+
+<header class="bar">
+  <div class="brand"><div class="logo">81</div><div><b>M252<span class="full"> · KRYNKI</span></b><span>миномёт · гаубица</span></div></div>
+  <div class="grp"><span class="cap">Подложка</span>
+    <div class="seg" id="layers"><button data-l="map" class="on">Карта</button><button data-l="vol">Объём</button></div></div>
+  <div class="sp"></div>
+  <button id="bHere" title="Я здесь — ближайший ориентир (H)">⌖ Я здесь</button>
+</header>
+
+<section class="float closed" id="lay">
+  <div class="fhead" data-toggle="lay"><span class="chev">▾</span>Слои</div>
+  <div class="fbody">
+    <label><input type="checkbox" id="showGrid" checked> Сетка 100 м</label>
+    <label><input type="checkbox" id="showRings" checked> Кольца зарядов</label>
+    <label><input type="checkbox" id="showRoads"> Дороги</label>
+    <label><input type="checkbox" id="showPlaces" checked> Точки карты</label>
+    <label><input type="checkbox" id="showAll"> Все ориентиры</label>
+    <label><input type="checkbox" id="showPos"> Позиции Д-30</label>
+  </div>
+</section>
+
+<section class="float" id="pan">
+  <div class="fhead" data-toggle="pan"><span class="chev">▾</span><span id="panTitle">Миномёт M252</span><span style="flex:1"></span><span class="cap" id="hdrSol"></span></div>
+  <div class="fbody">
+    <div class="sec solsec">
+      <div class="sol" id="sol">
+        <div><div class="cap">Азимут</div><div class="v" id="oAz">—</div><div class="u" id="oAzDeg">тыс.</div></div>
+        <div><div class="cap">Угол</div><div class="v acc" id="oEl">—</div><div class="u">тыс.</div></div>
+        <div id="oRingBox"><div class="cap">Заряд</div><div class="v" id="oRing">—</div><div class="u">кол.</div></div>
+        <div id="oTofBox" role="button" tabindex="0" title="Время полёта. Нажми при выстреле — пойдёт отсчёт до разрыва (F)"><div class="cap">Полёт</div><div class="v" id="oTof">—</div><div class="u" id="oTofU">сек</div></div>
+      </div>
+      <div class="line" id="oLine"><span>ПКМ — орудие, клик — цель</span></div>
+      <div class="line fire" id="oFire" hidden></div>
+      <canvas id="prof" hidden aria-label="Профиль линии огня"></canvas>
+      <div class="msg" id="msg"></div>
+    </div>
+
+    <div class="sec">
+      <div class="cap">Орудие</div>
+      <div class="seg" id="weaponSeg"><button data-v="M252" class="on">Миномёт M252</button><button data-v="D30">Гаубица Д-30</button></div>
+      <div class="sub" id="shellBox"><div class="cap">Снаряд</div>
+      <div class="seg" id="shellSeg"><button data-v="HE" class="on">HE</button><button data-v="SMOKE">Smoke</button><button data-v="ILLUM">Illum</button></div></div>
+      <div class="sub" id="ringBox"><div class="cap">Заряд</div>
+      <div class="seg" id="ringSeg"><button data-v="auto" class="on">Авто</button><button data-v="0">0</button><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button></div></div>
+      <div class="sub" id="trajBox" hidden><div class="cap">Траектория</div>
+      <div class="seg" id="trajSeg"><button data-v="hi" class="on">Навесная</button><button data-v="lo">Настильная</button></div></div>
+    </div>
+
+    <div class="sec">
+      <div class="shead"><span class="cap" id="gunCap">Миномёт · <b>M</b></span><button id="mLock" class="lockbtn" aria-pressed="false" title="Закрепить миномёт (L)"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/><path id="lockArc" d="M5 7V5a3 3 0 0 1 6 0" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span id="mLockTxt">Закрепить</span></button></div>
+      <div class="xy"><input id="mGrid" placeholder="045 123" autocomplete="off" enterkeyhint="done" spellcheck="false" aria-label="Сетка миномёта"><input id="mAlt" type="number" step="1" placeholder="h" title="Высота, м (пусто — из карты)" aria-label="Высота миномёта"><button data-commit="m" title="Поставить (Enter)">↵</button></div>
+      <div class="meta" id="mMeta">ПКМ по карте или сетка 045 123</div>
+      <div class="btns"><button id="bPlaceM">⌖ Поставить на карте</button><button id="bHere2">Я здесь…</button></div>
+    </div>
+
+    <div class="sec">
+      <div class="shead"><span class="cap">Цели · <b id="tCount">0</b></span><button id="tClear" class="tiny">Очистить</button></div>
+      <div class="xy two"><input id="tGrid" placeholder="052 118 · Enter — добавить" autocomplete="off" enterkeyhint="done" spellcheck="false" aria-label="Сетка новой цели"><button data-commit="t" title="Добавить цель (Enter)">+</button></div>
+      <div class="tlist" id="tlist"></div>
+      <div class="xy" id="tSelRow"><div class="meta" id="tMeta"></div><input id="tAlt" type="number" step="1" placeholder="h" title="Высота выбранной цели, м (пусто — из карты)" aria-label="Высота выбранной цели"></div>
+    </div>
+
+    <div class="sec">
+      <div class="cap" id="ringsCap">Заряды</div>
+      <div class="rings" id="rings"></div>
+    </div>
+
+    <div class="sec">
+      <div class="cap">Поправка по разрыву</div>
+      <div class="xy" style="grid-template-columns:minmax(0,1fr) 38px"><input id="cText" placeholder="перелёт 50, вправо 20" autocomplete="off" enterkeyhint="go" spellcheck="false" style="font-size:14px" aria-label="Доклад о разрыве" title="Разрыв: перелёт/недолёт, вправо/влево. Команды: дальше/ближе, правее/левее"><button id="cGo" title="Перенести цель (Enter)">↵</button></div>
+      <div class="hint" id="cSum"></div>
+      <details class="more"><summary>числами</summary>
+        <div class="corr2"><label><span class="cap">Дальше + / ближе −</span><input id="cRange" type="number" step="10" placeholder="0"></label><label><span class="cap">Правее + / левее −</span><input id="cLat" type="number" step="10" placeholder="0"></label></div>
+      </details>
+      <div class="btns"><button class="primary" id="cApply">Перенести цель</button><button id="cReset">Сброс</button></div>
+    </div>
+
+    <div class="sec">
+      <details class="more"><summary>Таблица снаряда</summary><div class="hint" id="tblNote"></div><div class="scroll" id="tbl"></div></details>
+      <details class="more"><summary>Проверка по прицелу</summary>
+        <div class="chk"><select id="chkRing" aria-label="Заряд для проверки"></select><input id="chkEl" type="number" step="1" placeholder="угол" aria-label="Угол для проверки, тыс"><div class="chkout" id="chkOut">—</div></div>
+        <div class="hint" style="margin-top:6px">Тот же заряд и угол в игре — стрелка «Дальность» в прицеле должна показать эту дальность (±30 м).</div></details>
+      <details class="more"><summary>Управление и данные</summary><div class="hint">ЛКМ — цель · ПКМ — орудие · <span class="kbd">T</span> цель · <span class="kbd">M</span> орудие · <span class="kbd">L</span> замок · <span class="kbd">F</span> выстрел (отсчёт) · <span class="kbd">Del</span> убрать цель · <span class="kbd">[</span> <span class="kbd">]</span> выбор · <span class="kbd">C</span> поправка · <span class="kbd">H</span> я здесь</div><div class="hint" id="about" style="margin-top:6px"></div></details>
+    </div>
+    <div class="keys"><span id="sync"></span></div>
+  </div>
+</section>
+
+<div class="bl">
+  <div class="tools"><button id="zIn" title="Приблизить">+</button><button id="zOut" title="Отдалить">−</button><button id="bFit" title="Показать миномёт и цель">⤢</button></div>
+  <div class="title">Krynki</div>
+  <div id="cursor"></div>
+</div>
+
+<dialog id="dHere">
+  <div class="dlg">
+    <div class="fhead">Я здесь — ближайший ориентир<span class="sp"></span><button id="dClose" aria-label="Закрыть">✕</button></div>
+    <div class="search"><input id="pSearch" placeholder="Поиск: аэропорт, мост, 021 015…" autocomplete="off" spellcheck="false" aria-label="Поиск ориентира"><div class="hint">По расстоянию от центра карты — сдвинь карту к себе.</div></div>
+    <div class="plist" id="plist"></div>
+    <footer><button id="pAddCenter">+ Точка в центре карты</button><button id="pAddMortar">+ Точка = миномёт</button></footer>
+  </div>
+</dialog>
+
+<script src="lib/leaflet.js"></script>
+<script src="ballistics.js"></script>
+<script src="data/heightmap.js"></script>
+<script src="data/places.js"></script>
+<script src="data/wiu_table.js"></script>
+<script src="data/d30_table.js"></script>
+<script src="data/roofs.js"></script>
+<script src="vol.js"></script>
+<script src="data/d30.js"></script>
+<script src="d30.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -112,7 +112,8 @@ L.rectangle(BOUNDS, { color: '#000', weight: 2, fill: false, interactive: false 
 // ---------- red zones of the mains (WIU_Core): safe zone frame, 200 m approach (hatched), 400 m artillery standoff (dashed) ----------
 // Frames measured on the map texture (centres of its 11 m red lines). Rules from WIU_Core Scripts/Game/Approach/WIU_ApproachZones.c:
 // the enemy cannot spawn or build in the approach; artillery, mortars and drones do no damage while the shooter is within 400 m of a zone.
-const ZONES = [{ x0: -1e5, y0: -1e5, x1: 655, y1: 999 }, { x0: 3297, y0: 3649, x1: 1e5, y1: 1e5 }];
+// Map 0.1.41 (Dec 2026): frames moved — SW x<=454 y<=952 (was 655/999), NE x>=3761 y>=3871 (was 3297/3649).
+const ZONES = [{ x0: -1e5, y0: -1e5, x1: 454, y1: 952 }, { x0: 3761, y0: 3871, x1: 1e5, y1: 1e5 }];
 const APPROACH = 200, STANDOFF = 400;
 const zoneDist = p => Math.min(...ZONES.map(z => Math.hypot(Math.max(z.x0 - p.x, 0, p.x - z.x1), Math.max(z.y0 - p.y, 0, p.y - z.y1))));
 const zoneSvg = L.svg({ padding: 0.5 });
@@ -279,7 +280,7 @@ const TBL = () => S.weapon === 'D30' ? window.D30_T : (window.T_WIU || T);
 const shellTable = () => TBL()[S.shell] || null;
 const TBL_NOTE = {
   wiu: 'На сервере стоит мод Adult Mortars: мины летят почти вдвое дальше. HE на 4 кольцах сверено с книжкой и прицелом в игре; заряды с ≈ — расчёт, пока не сверены.',
-  d30: 'Лист стрельбы Д-30 из игры (ОФ, 900–2700 м, средняя дисперсия 60 м). Дальше 2700 м — расчёт по модели, подогнанной под лист.',
+  d30: 'Лист стрельбы Д-30 из игры, один в один: ОФ, две страницы — 900–2700 и 2800–4700 м (+ край 4748 м на 45°), средняя дисперсия 60 м.',
   d30lo: 'Настильная (ниже 45°) — расчёт по параметрам снаряда из мода: 240 м/с, сопротивление 0,0008, 15 кг. Та же физика совпадает с замером навесной стрельбы в среднем до 3 м. Первый выстрел — пристрелочный.' };
 // Д-30 can also fire below 45° (barrel −5…85°): flat trajectory from the shell's physics (d30.js)
 const LOW = () => S.weapon === 'D30' && !!window.D30X;
@@ -290,7 +291,6 @@ function solveFor(t) {
   const dh = altOf(t, t.alt).v - altOf(S.m, S.mAlt).v;
   if (!shellTable()) return { R, az, dh, out: [], best: null, msg: 'Для Illum на сервере WIU таблицы пока нет — сверяйся с подсказкой дальности в прицеле.' };
   const r = Object.assign({ R, az, dh }, solve(R, dh, S.shell, S.ring, TBL()));
-  if (S.weapon === 'D30' && R > (window.D30_SHEET_MAX || 2700) && r.best) r.msg = (r.msg ? r.msg + ' ' : '') + 'Дальше 2700 м — угол из расчёта, на листе таких строк нет.';
   if (LOW()) {
     r.lo = window.D30X.lowSolve(R, dh); r.hi = r.best;
     if (isLo()) { r.best = r.lo.err ? null : { el: r.lo.el, ring: 'lo', tof: r.lo.tof, disp: Math.max(1, Math.round(r.lo.dR || 0)) }; r.msg = r.lo.err ? r.lo.msg : ''; }
@@ -409,7 +409,7 @@ function drawRings(s) {
     if (best) {
       L.circle(LL(S.m.x, S.m.y), { radius: min, color: '#d8d64a', weight: 1, opacity: .7, dashArray: '2 5', fill: false, interactive: false }).addTo(ringLayer);
       L.tooltip({ permanent: true, direction: 'center', className: 'rl', interactive: false }).setLatLng(LL(S.m.x, S.m.y + max)).setContent(W().charges ? `${k} кол · ${max} м` : `макс ≈${max} м`).addTo(ringLayer);
-      if (S.weapon === 'D30') { const sm = window.D30_SHEET_MAX || 2700; L.circle(LL(S.m.x, S.m.y), { radius: sm, color: '#d8d64a', weight: 1.5, opacity: .8, fill: false, interactive: false }).addTo(ringLayer); L.tooltip({ permanent: true, direction: 'center', className: 'rl', interactive: false }).setLatLng(LL(S.m.x, S.m.y + sm)).setContent(`лист ${sm} м`).addTo(ringLayer); }
+      if (S.weapon === 'D30' && (window.D30_SHEET_MAX || 2700) < max) { const sm = window.D30_SHEET_MAX || 2700; L.circle(LL(S.m.x, S.m.y), { radius: sm, color: '#d8d64a', weight: 1.5, opacity: .8, fill: false, interactive: false }).addTo(ringLayer); L.tooltip({ permanent: true, direction: 'center', className: 'rl', interactive: false }).setLatLng(LL(S.m.x, S.m.y + sm)).setContent(`лист ${sm} м`).addTo(ringLayer); }
     }
   }
 }
@@ -441,7 +441,7 @@ function render(s, si) {
   $('rings').innerHTML = s.out.map(o => {
     const best = b && b.ring === o.ring;
     const unv = S.weapon === 'M252' && !((window.T_WIU_VERIFIED || {})[S.shell] || []).includes(String(o.ring));
-    const lab = (W().charges ? o.ring : W().shells[0][1]) + (unv ? '≈' : ''), top = W().charges ? o.max : (window.D30_SHEET_MAX || o.max) + '+';
+    const lab = (W().charges ? o.ring : W().shells[0][1]) + (unv ? '≈' : ''), top = o.max;
     if (!o.ok) return `<div class="ring na"><span class="n">${lab}</span><span>${o.min}–${top} м</span><span class="el">—</span><span></span><span></span></div>`;
     const warn = o.el < 800 || o.el > 1540 ? ' !' : '';
     return `<div class="ring${best ? ' best' : ''}" data-ring="${o.ring}" title="${o.min}–${o.max} м${warn ? ' · вне шкалы' : ''}"><span class="n">${best ? '★' : ''}${lab}</span><span>${o.min}–${top}${warn}</span><span class="el">${o.el}</span><span>${o.tof.toFixed(1)}с</span><span>±${o.disp}</span></div>`;
@@ -472,7 +472,7 @@ function fire() {
 }
 // Д-30: both trajectories side by side; tap a row to switch
 function d30Rows(s) {
-  const hi = s.hi !== undefined ? s.hi : s.best, o = s.out[0], lo = s.lo, top = (window.D30_SHEET_MAX || 2700) + '+';
+  const hi = s.hi !== undefined ? s.hi : s.best, o = s.out[0], lo = s.lo, top = o ? o.max : (window.D30_SHEET_MAX || 4748);
   const row = (k, name, range, b, title) => b
     ? `<div class="ring${S.traj === k ? ' best' : ''}" data-traj="${k}" title="${title}"><span class="n">${S.traj === k ? '★' : ''}${name}</span><span>${range}</span><span class="el">${b.el}</span><span>${b.tof.toFixed(1)}с</span><span>±${b.disp}</span></div>`
     : `<div class="ring na" data-traj="${k}" title="${title}"><span class="n">${name}</span><span>${range}</span><span class="el">—</span><span></span><span></span></div>`;
@@ -484,7 +484,7 @@ function renderTable() {
   const tb = shellTable();
   $('tblNote').textContent = TBL_NOTE[S.weapon === 'D30' ? (isLo() ? 'd30lo' : 'd30') : 'wiu'];
   if (!tb) { $('tbl').innerHTML = '<p class="hint">Для этого снаряда на сервере WIU таблицы нет.</p>'; return; }
-  let html = Object.keys(tb.r).map(k => `<p class="cap" style="margin:10px 0 4px">${W().charges ? k + ' колец · ' : W().shells[0][1] + (LOW() ? ' навесная' : '') + ' · '}разброс ±${tb.disp[k]} м${W().charges ? '' : ' · ≈ — расчёт вне листа'}</p><table><tr><th>Дальн.</th><th>Угол</th><th>Полёт</th><th>dElev/100м</th></tr>` +
+  let html = Object.keys(tb.r).map(k => `<p class="cap" style="margin:10px 0 4px">${W().charges ? k + ' колец · ' : W().shells[0][1] + (LOW() ? ' навесная' : '') + ' · '}разброс ±${tb.disp[k]} м${tb.r[k].some(r => r[4]) ? ' · ≈ — расчёт вне листа' : ''}</p><table><tr><th>Дальн.</th><th>Угол</th><th>Полёт</th><th>dElev/100м</th></tr>` +
     tb.r[k].map(r => `<tr><td>${r[4] ? '≈' : ''}${r[0]}</td><td>${r[1]}</td><td>${r[2].toFixed(1)}</td><td>${r[3]}</td></tr>`).join('') + '</table>').join('');
   if (LOW()) {
     lowRows = lowRows || window.D30X.table();
@@ -823,7 +823,7 @@ document.addEventListener('visibilitychange', wakeUp);
 const M = window.HM_META;
 $('about').innerHTML = `Мир ${M.size}×${M.size} м, (0,0) — юго-западный угол, X → восток, Y → север; сетка игры = метры.<br>
 Heightmap ${M.w}×${M.h} точек, шаг ${M.cell} м, высоты ${M.min.toFixed(1)}…${M.max.toFixed(1)} м.<br>
-Д-30: лист стрельбы ОФ из игры (900–2700 м) один в один; дальше 2700 м — расчёт по физической модели, подогнанной под лист (угол совпадает до 0,5 тыс.).
+Д-30: лист стрельбы ОФ из игры один в один, обе страницы (900–2700 и 2800–4700 м); сервер строит его скриптом WIU_D30Ballistics по замеру полёта. Ветер на снаряды не действует (WIU_Weapon).
 Настильная траектория (ниже 45°) — расчёт по снаряду из мода (240 м/с, сопротивление 0,0008, 15 кг); проверка трассы — по рельефу, домам и кронам (клетка 4 м, ≈).
 «Позиции Д-30» — места, которые меньше всего видно с баз, дорог и высот, ровные, рядом с лесом или домами и с подъездом от дороги, дальше 400 м от сейфзон; ЮЗ — южный берег, СВ — северный.<br>
 «Карта» — игровая карта мода, «Объём» — вид сверху: текстура земли, крыши, постройки и деревья по 3D-моделям игры, с тенями.<br>

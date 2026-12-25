@@ -1,4 +1,5 @@
 # «Рельеф» убран из интерфейса в v14 — тайлы не нужны на сайте
 tiles/relief/
 # служебное
-heightmap.json
+data/heightmap.json
+data/heightmap.bin

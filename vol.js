@@ -11,8 +11,9 @@
     if (!e) {
       e = { p: new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = base + k + '.webp'; }) };
       cache.set(k, e);
-      if (cache.size > 14) { // forget the least recently used blocks (each is up to 16 MB decoded)
-        const old = [...cache.entries()].sort((a, b) => a[1].t - b[1].t).slice(0, cache.size - 14);
+      const limit = window.innerWidth <= 760 ? 6 : 14;
+      if (cache.size > limit) { // forget the least recently used blocks (each is up to 16 MB decoded)
+        const old = [...cache.entries()].sort((a, b) => a[1].t - b[1].t).slice(0, cache.size - limit);
         for (const [kk] of old) cache.delete(kk);
       }
     }
@@ -56,17 +57,18 @@
    Data: window.ROOFS (data/roofs.js) + atlases data/roofs_rgba.webp (albedo + coverage), data/roofs_nrm.webp (normals).
    World: metres from the SW corner, x east, y north. Leaflet CRS.Simple, SIZE / 256 m per pixel at zoom 0 (Krynki 17, Novoinovka 16). */
 (function () {
-  const R = window.ROOFS;
-  if (!R) return;
+  let R;
   const SIZE = window.MAPCFG.size, MPP0 = SIZE / 256;
   const SUN_AZ = 315 * Math.PI / 180, SUN_ALT = 42 * Math.PI / 180;  // light from the north-west, shadows to the south-east
   const SH = 1 / Math.tan(SUN_ALT);
   const SHX = -Math.sin(SUN_AZ) * SH, SHY = Math.cos(SUN_AZ) * SH;   // shadow offset per metre of height (screen x, screen y)
   const CELL = 64, NC = Math.ceil(SIZE / CELL);
   const base = window.ROOFS_BASE || 'data/';
+  // Local files have opaque origins in Chrome. Drawing is allowed, reading WebP pixels is not.
+  const local = location.protocol === 'file:';
 
   async function unzip(b64) {
-    const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    const bin = window.decodeBytes(b64);
     const s = new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'));
     return new Response(s).arrayBuffer();
   }
@@ -79,7 +81,10 @@
   function load() {
     if (ready) return ready;
     ready = (async () => {
-      const [ib, tb, ia, na] = await Promise.all([unzip(R.inst), unzip(R.trees), img(base + 'roofs_rgba.webp'), img(base + 'roofs_nrm.webp')]);
+      if (!window.ROOFS) await window.loadMapData('roofs');
+      R = window.ROOFS;
+      const [ib, tb, ia, na] = await Promise.all([unzip(R.inst), unzip(R.trees), img(base + 'roofs_rgba.webp'), local ? null : img(base + 'roofs_nrm.webp')]);
+      R.inst = R.trees = null;
       D.atlas = ia; D.natlas = na;
       // objects: sprite, x*10, z*10, yaw*65536/360, scale*1000
       const u = new Uint16Array(ib), n = u.length / 5;
@@ -114,7 +119,10 @@
       const fill = cnt.slice();
       for (let i = 0; i < nt; i++) D.tIdx[fill[cellOf(i)]++] = i;
       D.crowns = R.ttypes.map((t, i) => crown(t[2], i));
-    })();
+    })().catch(error => {
+      ready = null;
+      throw error;
+    });
     return ready;
   }
 
@@ -245,7 +253,8 @@
       const s = R.spr[o.s];
       if (Math.max(s[2], s[3]) * s[7] * o.k < 0.6 * mpp) continue;
       setXf(g, o, s, mpp, sx(o.x), sy(o.y));
-      g.drawImage(litSprite(o.s, o.yaw), 0, 0);
+      if (local) g.drawImage(D.atlas, s[0], s[1], s[2], s[3], 0, 0, s[2], s[3]);
+      else g.drawImage(litSprite(o.s, o.yaw), 0, 0);
     }
     g.setTransform(1, 0, 0, 1, 0, 0);
     // trees
@@ -290,7 +299,7 @@
       cv.style.width = cv.style.height = ts + 'px';
       load().then(() => {
         setTimeout(() => {
-          try { drawTile(cv, coords, cv.width); } catch (e) { console.error(e); }
+          try { if (cv.isConnected) drawTile(cv, coords, cv.width); } catch (e) { console.error(e); }
           done(null, cv);
         }, 0);
       }).catch(e => { console.error('roofs', e); done(null, cv); });

@@ -1,0 +1,1 @@
+window.MAP_HQ=[];

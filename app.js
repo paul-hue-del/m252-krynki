@@ -11,6 +11,7 @@ const CRS = L.extend({}, L.CRS.Simple, { transformation: new L.Transformation(1 
 // tile pyramid: local build = 256px z0..5; the published artifact uses 512px tiles (window.TILESET)
 const TS = window.TILESET || { url: MC.base + 'tiles/{l}/{z}/{x}/{y}.jpg', size: 256, zoomOffset: 0, minNative: 0, maxNative: 5 };
 const KEY = MC.key;
+const touch = matchMedia('(pointer: coarse)').matches;
 // what follows the player across devices (artifact db); the rest (view, layers, panels) stays per browser
 const SYNC_KEYS = ['weapon', 'gun', 'm', 'mAlt', 'mLock', 'targets', 'sel', 'shell', 'ring', 'tbl', 'user', 'ren', 'traj'];
 
@@ -68,10 +69,10 @@ const sgn = v => (Math.round(v) > 0 ? '+' : Math.round(v) < 0 ? '−' : '') + Ma
 let HM = null;
 async function loadHM() {
   const m = window.HM_META;
-  const bin = Uint8Array.from(atob(window.HM_B64), c => c.charCodeAt(0));
+  const bin = window.decodeBytes(window.HM_B64);
   const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'));
   const d = new Int16Array(await new Response(stream).arrayBuffer());
-  const out = new Uint16Array(m.w * m.h);
+  const out = new Uint16Array(d.buffer); // overwrite each decoded delta after reading it
   for (let r = 0; r < m.h; r++) { let acc = 0; const o = r * m.w; for (let c = 0; c < m.w; c++) { acc += d[o + c]; out[o + c] = acc; } }
   HM = out; window.HM_B64 = null;
 }
@@ -102,7 +103,8 @@ const ground = () => window.GroundLayer && MC.ground ? [new window.GroundLayer({
 TL.vol = L.layerGroup([tiles('sat'), ...ground(), ...(window.VolLayer ? [new window.VolLayer({ bounds: BOUNDS })] : [])]);
 function setLayer(n) {
   if (n === 'sat' || n === 'relief') n = n === 'sat' ? 'vol' : 'map'; // views removed in v14
-  if (!TL[n]) n = 'map';
+  if (!Object.hasOwn(TL, n)) n = 'map';
+  if (map.hasLayer(TL[n])) return;
   for (const k in TL) if (map.hasLayer(TL[k])) map.removeLayer(TL[k]);
   TL[n].addTo(map); S.layer = n;
   document.querySelectorAll('#layers button').forEach(b => b.classList.toggle('on', b.dataset.l === n));
@@ -178,10 +180,12 @@ setLayer(S.layer);
 // ---------- grid overlay: 100 m lines, labels like the in-game map (1 km '01', 100 m '012') ----------
 const gc = $('grid'), gctx = gc.getContext('2d');
 function drawGrid() {
-  const sz = map.getSize(), dpr = window.devicePixelRatio || 1;
-  if (gc.width !== sz.x * dpr || gc.height !== sz.y * dpr) { gc.width = sz.x * dpr; gc.height = sz.y * dpr; gc.style.width = sz.x + 'px'; gc.style.height = sz.y + 'px'; }
+  const sz = map.getSize(), dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.round(sz.x * dpr), h = Math.round(sz.y * dpr);
+  if (gc.width !== w || gc.height !== h) { gc.width = w; gc.height = h; gc.style.width = sz.x + 'px'; gc.style.height = sz.y + 'px'; }
   const c = gctx; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, sz.x, sz.y);
   $('map').dataset.z = Math.floor(map.getZoom());
+  $('map').classList.toggle('overview', NOVY && map.getZoom() < 2);
   if (!S.grid || !sz.x) return;
   const b = map.getBounds(), mpp = (b.getEast() - b.getWest()) / sz.x, px100 = 100 / mpp;
   const toPx = (x, y) => map.latLngToContainerPoint(LL(x, y));
@@ -205,7 +209,10 @@ function drawGrid() {
   for (let x = Math.ceil(x0 / ls) * ls; x <= x1; x += ls) { const p = toPx(x, 0); if (p.x > 24 && p.x < sz.x - 30) { txt(lab(x), p.x + 3, top); txt(lab(x), p.x + 3, bottom); } }
   for (let y = Math.ceil(y0 / ls) * ls; y <= y1; y += ls) { const p = toPx(0, y); if (p.y > top + 8 && p.y < sz.y - 20) txt(lab(y), left, p.y - 4); }
 }
-map.on('move zoom resize viewreset', drawGrid);
+let gridFrame = 0;
+map.on('move zoom resize viewreset', () => {
+  if (!gridFrame) gridFrame = requestAnimationFrame(() => { gridFrame = 0; drawGrid(); });
+});
 
 // ---------- overlays ----------
 const mIcon = () => L.divIcon({ className: 'pinwrap', html: `<span class="pin m${S.mLock ? ' locked' : ''}">${W().pin}${S.mLock ? ' ▪' : ''}</span>`, iconSize: [0, 0] });
@@ -322,12 +329,30 @@ function solveFor(t) {
   }
   return r;
 }
+// Position metadata is shared by both weapons. Load it only once a point or the layer is used.
+let terrainState = 'idle';
+function ensureTerrain() {
+  if (terrainState !== 'idle' || !(S.pos || S.m || LOW())) return;
+  terrainState = 'loading';
+  (async () => {
+    if (!window.DSM) await window.loadMapData('d30');
+    if (!window.DSM || !window.D30POS) throw new Error('Missing map data');
+    await window.D30X.load();
+    terrainState = 'ready';
+  })().catch(err => {
+    terrainState = 'error';
+    console.warn('d30 data', err);
+    $('showPos').disabled = true;
+    $('showPos').closest('label').append(' · ошибка загрузки');
+  }).then(() => { drawPos(); update(false); });
+}
 let cur = null;
 function update(persist = true) {
+  ensureTerrain();
   syncMortarMarker(); syncTargetMarkers();
   // mortar block
   const ma = altOf(S.m, S.mAlt), mg = $('mGrid'), mh = $('mAlt');
-  if (S.m && document.activeElement !== mg) mg.value = g4(S.m);
+  if (document.activeElement !== mg) mg.value = S.m ? g4(S.m) : '';
   if (document.activeElement !== mh) mh.value = S.mAlt;
   mh.placeholder = ma.auto == null ? 'h' : String(Math.round(ma.auto));
   mg.disabled = mh.disabled = S.mLock; $('bPlaceM').disabled = S.mLock;
@@ -335,7 +360,7 @@ function update(persist = true) {
   $('lockArc').setAttribute('d', S.mLock ? 'M5 7V5a3 3 0 0 1 6 0v2' : 'M5 7V5a3 3 0 0 1 6 0');
   $('mMeta').innerHTML = S.m
     ? `<span>h <b>${Math.round(ma.v)}</b> м${ma.src === 'вручную' ? ' · вручную' : ''}${ma.src === 'нет' ? ' <span class="w">введи высоту</span>' : ''}${inMap(S.m) ? '' : ' <span class="w">вне карты</span>'}</span>${posMeta()}`
-    : 'ПКМ по карте или сетка 045 123';
+    : touch ? 'Удерживай палец на карте или введи сетку' : 'ПКМ по карте или сетка 045 123';
   // targets
   const sols = S.targets.map(solveFor), si = S.targets.findIndex(t => t.id === S.sel), st = si >= 0 ? S.targets[si] : null;
   cur = si >= 0 ? sols[si] : null;
@@ -379,6 +404,11 @@ function fireLine(s, st) {
   const on = isLo() && s && st && s.lo && !s.lo.err;
   box.hidden = cv.hidden = !on;
   if (!on) return;
+  if (terrainState !== 'ready' || !HM) {
+    cv.hidden = true;
+    box.textContent = terrainState === 'error' ? 'Нет данных о препятствиях' : 'Загрузка рельефа и зданий…';
+    return;
+  }
   const gp = Object.assign({ h: altOf(S.m, S.mAlt).v }, S.m), tp = { x: st.x, y: st.y, h: altOf(st, st.alt).v };
   const X = window.D30X, P = X.profile(gp, tp, heightAt), shell = X.shellLine(P, s.lo.th), sight = X.sightLine(P);
   const hit = X.firstHit(P, shell), see = X.firstHit(P, sight);
@@ -415,7 +445,7 @@ function drawProfile(cv, P, shell, sight, hit) {
 }
 // how hidden the gun's spot is (tools/build_d30.py): share of watch points (bases, roads, hilltops) that see it, cover around, slope
 function posMeta() {
-  const q = window.D30X && S.m ? window.D30X.posAt(S.m.x, S.m.y) : null;
+  const q = terrainState === 'ready' && S.m ? window.D30X.posAt(S.m.x, S.m.y) : null;
   if (!q) return '';
   const D = window.D30POS, eq = D.expq || [0.01, 0.03];
   const rate = q.exp <= eq[0] ? '<span class="ok">скрытая</span>' : q.exp <= eq[1] ? 'средняя' : '<span class="w">на виду</span>';
@@ -447,7 +477,7 @@ function render(s, si) {
   if (!s) {
     for (const id of ['oAz', 'oEl', 'oRing']) $(id).textContent = '—';
     $('oAzDeg').textContent = 'тыс.'; $('hdrSol').textContent = ''; $('rings').innerHTML = ''; $('msg').textContent = zmsg;
-    $('oLine').innerHTML = `<span>${!S.m ? 'ПКМ — ' + W().kind.toLowerCase() : 'Клик по карте — цель'}</span>`;
+    $('oLine').innerHTML = `<span>${!S.m ? (touch ? 'Долгое нажатие — ' : 'ПКМ — ') + W().kind.toLowerCase() : (touch ? 'Касание карты — цель' : 'Клик по карте — цель')}</span>`;
     return;
   }
   const b = s.best, st = S.targets[si];
@@ -505,7 +535,9 @@ function d30Rows(s) {
     row('lo', 'Настил', '0–4750', lo && !lo.err ? { el: lo.el, tof: lo.tof, disp: Math.max(1, Math.round(lo.dR || 0)) } : null, 'Настильная: угол ниже 45°, расчёт по снаряду');
 }
 function setTraj(v) { S.traj = v === 'lo' ? 'lo' : 'hi'; setSeg('trajSeg', S.traj); renderTable(); update(); }
+$('tableDetails').addEventListener('toggle', renderTable);
 function renderTable() {
+  if (!$('tableDetails').open) return;
   const tb = shellTable();
   $('tblNote').textContent = TBL_NOTE[S.weapon === 'D30' ? (isLo() ? 'd30lo' : 'd30') : 'wiu'];
   if (!tb) { $('tbl').innerHTML = '<p class="hint">Для этого снаряда на сервере WIU таблицы нет.</p>'; return; }
@@ -605,7 +637,7 @@ function allPlaces() {
 const placeLayer = L.layerGroup().addTo(map);
 // main tents of the capture points (build_roofs.py hq_tents): Conflict puts the HQ tent at the base's centre, the capture
 // trigger is 50 m around it
-const HQ = (window.ROOFS && window.ROOFS.hq) || [];
+const HQ = window.MAP_HQ || window.ROOFS?.hq || [];
 const TRIGGER = 50;
 const hqAt = p => HQ.find(h => Math.hypot(h[0] - p.x, h[1] - p.y) < 3);
 function drawPlaces() {
@@ -614,7 +646,8 @@ function drawPlaces() {
   for (const p of allPlaces()) {
     const main = ['base', 'user', 'relay', 'depot'].includes(p.kind) || !!p.named, hq = p.kind === 'base' && hqAt(p);
     if (main ? !S.places : !S.all) continue;
-    const html = main ? `<span class="lbl ${p.zone ? 'zone' : p.named ? 'poi named' : p.kind}${p.key ? ' key' : ''}${hq ? ' hq' : ''}">${esc(p.label)}</span>` : `<span class="dotl">${p.kind === 'cross' ? '' : esc(p.label)}</span>`;
+    const short = NOVY && p.kind === 'base' ? p.zone || (p.y > SIZE / 2 ? 'СЗ' : 'ЮВ') : '';
+    const html = main ? `<span${short ? ` data-short="${esc(short)}"` : ''} class="lbl ${p.zone ? 'zone' : p.named ? 'poi named' : p.kind}${p.key ? ' key' : ''}${hq ? ' hq' : ''}">${esc(p.label)}</span>` : `<span class="dotl">${p.kind === 'cross' ? '' : esc(p.label)}</span>`;
     const m = L.marker(LL(p.x, p.y), { icon: L.divIcon({ className: 'pinwrap', html, iconSize: [0, 0] }), keyboard: false, zIndexOffset: main ? 0 : -200 });
     m.bindPopup(() => `<b>${esc(p.label)}</b><div class="g">${g4(p)} · h ${fmtH(heightAt(p))} м · ${KIND[p.kind] || ''}</div>` +
       (hq ? `<div class="pr">▲ Главная палатка (штаб) — ставится при захвате ровно здесь, в центре триггера ${TRIGGER} м</div>` : '') +
@@ -642,7 +675,7 @@ let heatUrl = null;
 function drawPos() {
   posLayer.clearLayers();
   const D = window.D30POS;
-  if (!S.pos || !D) { map.removeLayer(posLayer); return; }
+  if (!S.pos || !D || terrainState !== 'ready') { map.removeLayer(posLayer); return; }
   if (!heatUrl && window.D30X) heatUrl = window.D30X.heat();
   if (heatUrl) L.imageOverlay(heatUrl, BOUNDS, { interactive: false, className: 'heat', pane: 'heat' }).addTo(posLayer);
   for (const p of D.pos) {
@@ -762,7 +795,7 @@ map.on('click', e => {
 map.on('contextmenu', e => { setMortar(XY(e.latlng)); setArm(null); });
 map.on('mousemove', e => { mouse = XY(e.latlng); const h = heightAt(mouse); $('cursor').textContent = `${g4(mouse)} · h ${h == null ? '—' : fmtH(h)} м`; });
 map.on('mouseout', () => { mouse = null; });
-map.on('moveend zoomend', () => { if (fitted) save(); });
+map.on('moveend', () => { if (fitted) save(); });
 
 document.querySelectorAll('[data-toggle]').forEach(h => h.addEventListener('click', e => {
   if (e.target.closest('button')) return;
@@ -824,9 +857,17 @@ $('cText').addEventListener('keydown', e => { if (e.key === 'Enter') { e.prevent
 $('cGo').onclick = applyCorr; $('cApply').onclick = applyCorr; $('cReset').onclick = resetCorr;
 for (const [id, key] of [['showRings', 'rings'], ['showHex', 'hex'], ['showPlaces', 'places'], ['showAll', 'all'], ['showGrid', 'grid'], ['showRoads', 'roads'], ['showPos', 'pos']]) {
   $(id).checked = !!S[key];
-  $(id).onchange = e => { S[key] = e.target.checked; drawHex(); drawPlaces(); drawRoads(); drawPos(); drawGrid(); update(false); save(); };
+  $(id).onchange = e => {
+    S[key] = e.target.checked;
+    if (key === 'rings') { ringLayer.clearLayers(); drawRings(cur); }
+    else if (key === 'hex') drawHex();
+    else if (key === 'places' || key === 'all') drawPlaces();
+    else if (key === 'roads') drawRoads();
+    else if (key === 'grid') drawGrid();
+    else if (key === 'pos') { ensureTerrain(); drawPos(); }
+    save();
+  };
 }
-if (!window.D30POS) $('showPos').closest('label').remove();
 if (window.HEX) $('hexLab').hidden = false;
 setSeg('mapSeg', MC.id);
 $('mapSeg').addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) { save(); window.switchMap(b.dataset.v); } });
@@ -870,4 +911,3 @@ Heightmap ${M.w}×${M.h} точек, шаг ${M.cell} м, высоты ${M.min.t
 buildWeaponUI();
 renderTable(); drawHex(); drawRoads(); drawPlaces(); drawGrid(); update(false);
 loadHM().then(() => update(false)).catch(err => { note('Высоты не загрузились (' + err.message + ') — вводи h вручную.'); });
-if (window.D30X) window.D30X.load().then(() => { drawPos(); update(false); }).catch(err => console.warn('d30 data', err));

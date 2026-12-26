@@ -94,12 +94,12 @@
   let DSMB = null, DSMT = null;
   async function load() {
     if (DSMB || !window.DSM) return;
-    const bin = Uint8Array.from(atob(window.DSM.b64), c => c.charCodeAt(0));
+    const bin = window.decodeBytes(window.DSM.b64);
     const d = new Uint8Array(await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
     const n = window.DSM.n * window.DSM.n;
     DSMB = d.subarray(0, n); DSMT = d.subarray(n, 2 * n); window.DSM.b64 = null;
     if (window.D30POS) for (const k of ['score', 'exp', 'cover']) {
-      const b = Uint8Array.from(atob(window.D30POS[k]), c => c.charCodeAt(0));
+      const b = window.decodeBytes(window.D30POS[k]);
       window.D30POS[k] = new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
     }
   }

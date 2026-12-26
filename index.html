@@ -40,6 +40,7 @@ input.bad{border-color:var(--target)}
 .seg{display:flex;border:1px solid var(--line2);border-radius:5px;padding:2px;gap:2px;background:rgba(0,0,0,.25)}
 .seg button{border:1px solid transparent;background:none;font:500 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:6px 10px;flex:1}
 .seg button.on{border-color:var(--accent-line);background:var(--accent-bg);color:var(--accent)}
+#weaponSeg{flex-wrap:wrap}
 /* top bar */
 .bar{position:fixed;left:0;right:0;top:0;z-index:900;display:flex;align-items:flex-end;gap:18px;padding:calc(8px + env(safe-area-inset-top,0px)) calc(14px + env(safe-area-inset-right,0px)) 12px calc(14px + env(safe-area-inset-left,0px));background:linear-gradient(rgba(9,11,10,.95),rgba(9,11,10,.7) 70%,rgba(9,11,10,0));pointer-events:none}
 .bar>*{pointer-events:auto}
@@ -282,7 +283,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 
     <div class="sec">
       <div class="cap">Орудие</div>
-      <div class="seg" id="weaponSeg"><button data-v="M252" class="on">Миномёт M252</button><button data-v="D30">Гаубица Д-30</button></div>
+      <div class="seg" id="weaponSeg"><button data-v="M252" class="on">Миномёт M252</button><button data-v="D30">Гаубица Д-30</button><button data-v="DOZHDIK">Дождик</button></div>
       <div class="sub" id="shellBox"><div class="cap">Снаряд</div>
       <div class="seg" id="shellSeg"><button data-v="HE" class="on">HE</button><button data-v="SMOKE">Smoke</button><button data-v="ILLUM">Illum</button></div></div>
       <div class="sub" id="ringBox"><div class="cap">Заряд</div>
@@ -324,7 +325,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
       <details class="more" id="tableDetails"><summary>Таблица снаряда</summary><div class="hint" id="tblNote"></div><div class="scroll" id="tbl"></div></details>
       <details class="more"><summary>Проверка по прицелу</summary>
         <div class="chk"><select id="chkRing" aria-label="Заряд для проверки"></select><input id="chkEl" type="number" step="1" placeholder="угол" aria-label="Угол для проверки, тыс"><div class="chkout" id="chkOut">—</div></div>
-        <div class="hint" style="margin-top:6px">Тот же заряд и угол в игре — стрелка «Дальность» в прицеле должна показать эту дальность (±30 м).</div></details>
+        <div class="hint" id="chkHint" style="margin-top:6px">Тот же заряд и угол в игре — стрелка «Дальность» в прицеле должна показать эту дальность (±30 м).</div></details>
       <details class="more"><summary>Управление и данные</summary><div class="hint">ЛКМ — цель · ПКМ — орудие · <span class="kbd">T</span> цель · <span class="kbd">M</span> орудие · <span class="kbd">L</span> замок · <span class="kbd">F</span> выстрел (отсчёт) · <span class="kbd">Del</span> убрать цель · <span class="kbd">[</span> <span class="kbd">]</span> выбор · <span class="kbd">C</span> поправка · <span class="kbd">H</span> я здесь</div><div class="hint" id="about" style="margin-top:6px"></div></details>
     </div>
     <div class="keys"><span id="sync"></span></div>
@@ -352,6 +353,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 <script>for (const f of ['heightmap', 'places', 'hq']) document.write('<script src="' + MAPCFG.base + 'data/' + f + '.js"><\/script>');</script>
 <script src="data/wiu_table.js"></script>
 <script src="data/d30_table.js"></script>
+<script src="data/dozhdik_table.js"></script>
 <script src="vol.js"></script>
 <script src="d30.js"></script>
 <script src="app.js"></script>

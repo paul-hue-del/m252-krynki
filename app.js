@@ -68,6 +68,7 @@ const sgn = v => (Math.round(v) > 0 ? '+' : Math.round(v) < 0 ? '−' : '') + Ma
 // The new sheet does not identify its mil circle; use compass degrees for its azimuth.
 const azDegrees = az => (Math.round(az / 6400 * 3600) / 10 % 360).toFixed(1);
 const fmtAz = az => W().tableOnly ? azDegrees(az) + '°' : Math.round(az);
+const fmtEl = b => (b.heightApprox ? '≈' : '') + b.el;
 
 // ---------- heightmap (gzip(int16 row deltas) in heightmap.js) ----------
 let HM = null;
@@ -301,7 +302,7 @@ function buildWeaponUI() {
   $('trajBox').hidden = !LOW(); setSeg('trajSeg', S.traj === 'lo' ? 'lo' : 'hi');
   $('oRingBox').hidden = !w.charges; $('shellBox').hidden = w.shells.length < 2;
   $('ringsCap').textContent = w.charges ? 'Заряды' : w.tableOnly ? 'По таблице' : 'Траектория';
-  $('chkHint').textContent = w.tableOnly ? 'Дальность по углу из присланной игровой таблицы, без поправок на высоту и ветер.' : 'Тот же заряд и угол в игре — стрелка «Дальность» в прицеле должна показать эту дальность (±30 м).';
+  $('chkHint').textContent = w.tableOnly ? 'Дальность по исходному углу для равных высот. Поправка на высоту показана в основном результате.' : 'Тот же заряд и угол в игре — стрелка «Дальность» в прицеле должна показать эту дальность (±30 м).';
 }
 function setArm(w) { arm = w; $('bPlaceM').classList.toggle('armed', w === 'm'); map.getContainer().style.cursor = w === 'm' ? 'cell' : ''; }
 
@@ -311,7 +312,7 @@ const TBL = () => S.weapon === 'DOZHDIK' ? window.DOZHDIK_T : S.weapon === 'D30'
 const shellTable = () => TBL()[S.shell] || null;
 const verified = ring => ((window.T_WIU_VERIFIED || {})[S.shell] || []).includes(String(ring));
 const TBL_NOTE = {
-  dozhdik: 'Дождик: 19 строк с фото игровой таблицы, 1600–5200 м; средняя дисперсия 100 м. Между строками — линейная интерполяция. Угол — в тысячных исходного листа; азимут — в градусах, поскольку шкала прицела неизвестна. Поправки на высоту и ветер не применяются. За пределами листа данных нет.',
+  dozhdik: 'Дождик: 19 строк с фото игровой таблицы, 1600–5200 м; средняя дисперсия 100 м. Между строками — линейная интерполяция. Высоты берутся с карты или вводятся вручную. Поправка ≈ по углу падения θc: эквивалентная дальность = дальность + Δh / tan(θc). Это приближение, в игре не проверено; при большом перепаде высот точность снижается. Полёт указан для равных высот, ветер не учтён. Угол — в тысячных листа, азимут — в градусах. За пределами листа данных нет.',
   wiu: 'На сервере стоит мод Adult Mortars: мины летят почти вдвое дальше. HE на 4 кольцах сверено с книжкой и прицелом в игре; заряды 0–3 (с ≈) расходятся с таблицами мода, местами на сотни тысячных, поэтому «Авто» берёт 4-й везде, где он достаёт.',
   d30: 'Лист стрельбы Д-30 из игры, один в один: ОФ, две страницы — 900–2700 и 2800–4700 м (+ край 4748 м на 45°), средняя дисперсия 60 м.',
   d30lo: 'Настильная (ниже 45°) — расчёт по параметрам снаряда из мода: 240 м/с, сопротивление 0,0008, 15 кг. Та же физика совпадает с замером навесной стрельбы в среднем до 3 м. Первый выстрел — пристрелочный.' };
@@ -321,8 +322,11 @@ const isLo = () => LOW() && S.traj === 'lo';
 function solveFor(t) {
   if (!S.m || !t) return null;
   const dx = t.x - S.m.x, dy = t.y - S.m.y, R = Math.hypot(dx, dy), az = azMils(dx, dy);
-  const dh = altOf(t, t.alt).v - altOf(S.m, S.mAlt).v;
-  if (S.weapon === 'DOZHDIK') return Object.assign({ R, az, dh }, window.solveDozhdik(R));
+  const targetAlt = altOf(t, t.alt), gunAlt = altOf(S.m, S.mAlt), dh = targetAlt.v - gunAlt.v;
+  if (S.weapon === 'DOZHDIK') {
+    const heightKnown = targetAlt.src !== 'нет' && gunAlt.src !== 'нет';
+    return Object.assign({ R, az, dh, heightKnown }, window.solveDozhdik(R, heightKnown ? dh : NaN));
+  }
   if (!shellTable()) return { R, az, dh, out: [], best: null, msg: 'Для Illum на сервере WIU таблицы пока нет — сверяйся с подсказкой дальности в прицеле.' };
   const r = Object.assign({ R, az, dh }, solve(R, dh, S.shell, S.ring, TBL()));
   if (S.weapon === 'M252' && r.best && !verified(r.best.ring)) { // charges 0-3 do not match the mod's own tables: take a verified one if it reaches
@@ -374,7 +378,7 @@ function update(persist = true) {
   $('tCount').textContent = S.targets.length;
   $('tlist').innerHTML = S.targets.length ? S.targets.map((t, i) => {
     const s = sols[i], b = s && s.best;
-    return `<div class="trow${t.id === S.sel ? ' sel' : ''}" data-id="${t.id}"><span class="num">${i + 1}</span><span class="g">${g4(t)}</span><span class="r">${s ? Math.round(s.R) : '—'}</span><span class="r">${s ? fmtAz(s.az) : ''}</span><span class="e">${b ? b.el + (W().charges ? '·' + b.ring : '') : (s ? '—' : '')}</span><button class="x" data-del="${t.id}" title="Убрать цель" aria-label="Убрать цель ${i + 1}">✕</button></div>`;
+    return `<div class="trow${t.id === S.sel ? ' sel' : ''}" data-id="${t.id}"><span class="num">${i + 1}</span><span class="g">${g4(t)}</span><span class="r">${s ? Math.round(s.R) : '—'}</span><span class="r">${s ? fmtAz(s.az) : ''}</span><span class="e">${b ? fmtEl(b) + (W().charges ? '·' + b.ring : '') : (s ? '—' : '')}</span><button class="x" data-del="${t.id}" title="Убрать цель" aria-label="Убрать цель ${i + 1}">✕</button></div>`;
   }).join('') : '<div class="tempty">Клик по карте — цель</div>';
   const ta = st ? altOf(st, st.alt) : null, th = $('tAlt');
   $('tSelRow').hidden = !st;
@@ -396,7 +400,7 @@ function update(persist = true) {
     if (Number.isFinite(cur.best.disp)) dispCircle.setLatLng(LL(st.x, st.y)).setRadius(cur.best.disp).addTo(map);
     // firing data next to the selected target, like a callout
     L.tooltip({ permanent: true, direction: 'bottom', offset: [0, 14], className: 'tl', interactive: false }).setLatLng(LL(st.x, st.y))
-      .setContent(`${fmtAz(cur.az)} · <b>${cur.best.el}</b>${W().charges ? ' · ' + cur.best.ring + ' кол' : ''} · ${cur.best.tof.toFixed(1)} с`).addTo(sideLines);
+      .setContent(`${fmtAz(cur.az)} · <b>${fmtEl(cur.best)}</b>${W().charges ? ' · ' + cur.best.ring + ' кол' : ''} · ${cur.best.tof.toFixed(1)} с`).addTo(sideLines);
   }
   drawRings(cur);
   render(cur, si);
@@ -490,12 +494,14 @@ function render(s, si) {
   const b = s.best, st = S.targets[si];
   $('oAz').textContent = W().tableOnly ? azDegrees(s.az) : Math.round(s.az);
   $('oAzDeg').textContent = W().tableOnly ? 'градусы' : `тыс · ${Math.round(s.az / 6400 * 360) % 360}°`;
-  $('oEl').textContent = b ? b.el : '—';
+  $('oEl').textContent = b ? fmtEl(b) : '—';
   $('oRing').textContent = b && W().charges ? b.ring : '—';
-  $('hdrSol').innerHTML = `Ц${si + 1}` + (b ? ` · <b>${fmtAz(s.az)}</b> · <b>${b.el}</b>` + (W().charges ? ` · ${b.ring} кол` : '') + ` · ${b.tof.toFixed(1)} с` : '');
+  $('hdrSol').innerHTML = `Ц${si + 1}` + (b ? ` · <b>${fmtAz(s.az)}</b> · <b>${fmtEl(b)}</b>` + (W().charges ? ` · ${b.ring} кол` : '') + ` · ${b.tof.toFixed(1)} с` : '');
   const lo = isLo() && s.lo && !s.lo.err ? s.lo : null;
   const moved = st ? Math.hypot(st.x - st.x0, st.y - st.y0) : 0;
-  $('oLine').innerHTML = `<span>Ц <b>${si + 1}</b>/${S.targets.length}</span><span><b>${Math.round(s.R)}</b> м</span><span>Δh <b>${sgn(s.dh)}</b>${W().tableOnly ? ' · не учтена' : ''}</span>` + (b && Number.isFinite(b.disp) ? `<span>±<b>${b.disp}</b> м</span>` : '') +
+  $('oLine').innerHTML = `<span>Ц <b>${si + 1}</b>/${S.targets.length}</span><span><b>${Math.round(s.R)}</b> м</span><span>Δh <b>${s.heightKnown === false ? '—' : sgn(s.dh)}</b></span>` +
+    (b && b.heightApprox ? `<span title="Приближённая поправка к углу из таблицы для равных высот">высота ≈<b>${sgn(b.heightCorrection)}</b> тыс.</span>` : '') +
+    (b && Number.isFinite(b.disp) ? `<span>±<b>${b.disp}</b> м</span>` : '') +
     (lo ? `<span title="Наведи перекрестие на цель и подними ствол на столько тысячных">над целью <b>${lo.over >= 0 ? '+' : '−'}${Math.abs(lo.over)}</b></span>` : '') +
     (moved > .5 ? `<span title="Цель сдвинута поправкой (красный пунктир на карте)">поправка <b>${Math.round(moved)}</b> м</span>` : '');
   $('msg').textContent = [zmsg, s.msg].filter(Boolean).join(' ');
@@ -506,7 +512,7 @@ function render(s, si) {
     const lab = (W().charges ? o.ring : W().shells[0][1]) + (unv ? '≈' : ''), top = o.max;
     if (!o.ok) return `<div class="ring na"><span class="n">${lab}</span><span>${o.min}–${top} м</span><span class="el">—</span><span></span><span></span></div>`;
     const warn = !W().tableOnly && (o.el < 800 || o.el > 1540) ? ' !' : '';
-    return `<div class="ring${best ? ' best' : ''}" data-ring="${o.ring}" title="${o.min}–${o.max} м${warn ? ' · вне шкалы' : ''}"><span class="n">${best ? '★' : ''}${lab}</span><span>${o.min}–${top}${warn}</span><span class="el">${o.el}</span><span>${o.tof.toFixed(1)}с</span><span>${Number.isFinite(o.disp) ? '±' + o.disp : '—'}</span></div>`;
+    return `<div class="ring${best ? ' best' : ''}" data-ring="${o.ring}" title="${o.min}–${o.max} м${warn ? ' · вне шкалы' : ''}"><span class="n">${best ? '★' : ''}${lab}</span><span>${o.min}–${top}${warn}</span><span class="el">${fmtEl(o)}</span><span>${o.tof.toFixed(1)}с</span><span>${Number.isFinite(o.disp) ? '±' + o.disp : '—'}</span></div>`;
   }).join('');
 }
 // ---------- time of flight: a big number; tap it (or F) when the gun fires — counts down to the impact ----------
@@ -549,8 +555,8 @@ function renderTable() {
   $('tblNote').textContent = TBL_NOTE[W().tableOnly ? 'dozhdik' : S.weapon === 'D30' ? (isLo() ? 'd30lo' : 'd30') : 'wiu'];
   if (!tb) { $('tbl').innerHTML = '<p class="hint">Для этого снаряда на сервере WIU таблицы нет.</p>'; return; }
   if (W().tableOnly) {
-    $('tbl').innerHTML = '<table><tr><th>Дальн., м</th><th>Угол, тыс.</th><th>Полёт, с</th></tr>' +
-      tb.r[0].map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2].toFixed(1)}</td></tr>`).join('') + '</table>';
+    $('tbl').innerHTML = '<table><tr><th>Дальн., м</th><th>Угол, тыс.</th><th>Полёт, с</th><th>θc, °</th></tr>' +
+      tb.r[0].map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2].toFixed(1)}</td><td>${r[3].toFixed(1)}</td></tr>`).join('') + '</table>';
     return;
   }
   let html = Object.keys(tb.r).map(k => `<p class="cap" style="margin:10px 0 4px">${W().charges ? k + ' колец · ' : W().shells[0][1] + (LOW() ? ' навесная' : '') + ' · '}разброс ±${tb.disp[k]} м${tb.r[k].some(r => r[4]) ? ' · ≈ — расчёт вне листа' : ''}</p><table><tr><th>Дальн.</th><th>Угол</th><th>Полёт</th><th>dElev/100м</th></tr>` +
@@ -581,7 +587,7 @@ function fillCheck() {
     if (keys.includes(prev)) sel.value = prev;
     sel.dataset.sig = S.weapon + S.shell + S.tbl + keys.join();
   }
-  if (!chkTouched && cur && cur.best && cur.best.ring !== 'lo') { sel.value = String(cur.best.ring); $('chkEl').value = cur.best.el; }
+  if (!chkTouched && cur && cur.best && cur.best.ring !== 'lo') { sel.value = String(cur.best.ring); $('chkEl').value = cur.best.baseEl == null ? cur.best.el : cur.best.baseEl; }
   updateCheck();
 }
 function updateCheck() {

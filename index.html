@@ -104,7 +104,7 @@ input.bad{border-color:var(--target)}
 .meta .ok{color:#86d391}
 .leaflet-image-layer.heat{image-rendering:pixelated}
 .pin.pos{border-color:#5fd1a8;color:#5fd1a8;font-size:11px;padding:2px 7px;cursor:pointer;border-width:1.5px}
-.pin.pos.ne{border-color:#e6a54d;color:#e6a54d}
+.pin.pos.ne,.pin.pos.se{border-color:#e6a54d;color:#e6a54d}
 .leaflet-popup-content .pr{font:400 12px/1.5 var(--mono);color:var(--muted);margin-top:4px}
 .leaflet-popup-content .pr b{color:var(--fg);font-weight:600}
 .sub{display:grid;gap:8px}
@@ -169,6 +169,13 @@ td:first-child,th:first-child{text-align:left}
 .lbl{position:relative;font:500 11px var(--mono);color:var(--fg);background:rgba(14,17,15,.84);border-left:2px solid var(--muted);padding:2px 6px;white-space:nowrap;display:inline-block;transform:translate(9px,-50%)}
 .lbl:before{content:"";position:absolute;left:-11px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--fg);box-shadow:0 0 0 1.5px var(--ink)}
 .lbl.user{border-left-color:var(--user)}
+.lbl.zone{border-left-color:var(--muted);font-weight:600}
+.lbl.zone.key{border-left-color:#ffd24a;color:#ffe08a}
+.lbl.relay{border-left-color:#7fb8e6}
+.lbl.relay:before{background:#7fb8e6}
+.lbl.depot{border-left-color:#c79a63}
+.lbl.depot:before{background:#c79a63}
+#map[data-z="-2"] .lbl.relay,#map[data-z="-1"] .lbl.relay,#map[data-z="0"] .lbl.relay,#map[data-z="1"] .lbl.relay,#map[data-z="-2"] .lbl.depot,#map[data-z="-1"] .lbl.depot,#map[data-z="0"] .lbl.depot,#map[data-z="1"] .lbl.depot,#map[data-z="-2"] .lbl.named,#map[data-z="-1"] .lbl.named,#map[data-z="0"] .lbl.named,#map[data-z="1"] .lbl.named{display:none}
 .lbl.hq{border-left-color:#ffd24a}
 .lbl.hq:before{left:-15px;width:0;height:0;margin-top:-6px;border-radius:0;background:none;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:11px solid #ffd24a;box-shadow:none;filter:drop-shadow(0 0 1.5px #000)}
 .dotl{position:relative;font:500 10px var(--mono);color:var(--fg);text-shadow:0 0 3px var(--ink),0 0 2px var(--ink);white-space:nowrap;transform:translate(7px,-50%);display:inline-block}
@@ -201,10 +208,9 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 @media (prefers-reduced-motion:reduce){.fhead .chev{transition:none}}
 /* phone: fire panel becomes a bottom sheet; header tap collapses it to the solution only */
 @media (max-width:760px){
-  .bar{gap:10px;padding:calc(6px + env(safe-area-inset-top,0px)) calc(8px + env(safe-area-inset-right,0px)) 12px calc(8px + env(safe-area-inset-left,0px))}
-  .brand{padding-right:10px}
-  .brand span,.bar .grp .cap,.brand .logo,.brand .full{display:none}
-  .brand b{font-size:14px}
+  .bar{gap:8px;padding:calc(6px + env(safe-area-inset-top,0px)) calc(8px + env(safe-area-inset-right,0px)) 12px calc(8px + env(safe-area-inset-left,0px))}
+  .brand,.btxt{display:none}
+  .bar .grp .cap{display:none}
   #bHere{white-space:nowrap}
   #zIn,#zOut{display:none}
   .seg button{padding:6px 7px;font-size:11px}
@@ -228,11 +234,13 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 <canvas id="grid"></canvas>
 
 <header class="bar">
-  <div class="brand"><div class="logo">81</div><div><b>M252<span class="full"> · KRYNKI</span></b><span>миномёт · гаубица</span></div></div>
+  <div class="brand"><div class="logo">81</div><div><b>M252<span class="full" id="brandMap"> · KRYNKI</span></b><span>миномёт · гаубица</span></div></div>
+  <div class="grp"><span class="cap">Карта</span>
+    <div class="seg" id="mapSeg"><button data-v="krynki" title="Сервер WIU #1">Крынки</button><button data-v="novy" title="Сервер WIU #2 · Hardcore">Новоиновка</button></div></div>
   <div class="grp"><span class="cap">Подложка</span>
-    <div class="seg" id="layers"><button data-l="map" class="on">Карта</button><button data-l="vol">Объём</button></div></div>
+    <div class="seg" id="layers"><button data-l="map" class="on">Игровая</button><button data-l="vol">Объём</button></div></div>
   <div class="sp"></div>
-  <button id="bHere" title="Я здесь — ближайший ориентир (H)">⌖ Я здесь</button>
+  <button id="bHere" title="Я здесь — ближайший ориентир (H)">⌖<span class="btxt"> Я здесь</span></button>
 </header>
 
 <section class="float closed" id="lay">
@@ -241,6 +249,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
     <label><input type="checkbox" id="showGrid" checked> Сетка 100 м</label>
     <label><input type="checkbox" id="showRings" checked> Кольца зарядов</label>
     <label><input type="checkbox" id="showRoads"> Дороги</label>
+    <label id="hexLab" hidden><input type="checkbox" id="showHex" checked> Соты</label>
     <label><input type="checkbox" id="showPlaces" checked> Точки карты</label>
     <label><input type="checkbox" id="showAll"> Все ориентиры</label>
     <label><input type="checkbox" id="showPos"> Позиции Д-30</label>
@@ -316,7 +325,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 
 <div class="bl">
   <div class="tools"><button id="zIn" title="Приблизить">+</button><button id="zOut" title="Отдалить">−</button><button id="bFit" title="Показать миномёт и цель">⤢</button></div>
-  <div class="title">Krynki</div>
+  <div class="title" id="bigTitle">Krynki</div>
   <div id="cursor"></div>
 </div>
 
@@ -331,13 +340,11 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 
 <script src="lib/leaflet.js"></script>
 <script src="ballistics.js"></script>
-<script src="data/heightmap.js"></script>
-<script src="data/places.js"></script>
+<script src="maps.js"></script>
+<script>for (const f of ['heightmap', 'places', 'roofs', 'd30']) document.write('<script src="' + MAPCFG.base + 'data/' + f + '.js"><\/script>');</script>
 <script src="data/wiu_table.js"></script>
 <script src="data/d30_table.js"></script>
-<script src="data/roofs.js"></script>
 <script src="vol.js"></script>
-<script src="data/d30.js"></script>
 <script src="d30.js"></script>
 <script src="app.js"></script>
 </body>

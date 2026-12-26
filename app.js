@@ -1,21 +1,22 @@
 'use strict';
 /* M252 Krynki — 2D map + firing solutions for a list of targets. World coords: metres from SW corner, x east, y north.
    Ballistics (T, parseGrid, interp, solve, azMils, corrVector) live in ballistics.js (copied from m252-krynki.html). */
-const SIZE = 4352, MPP0 = SIZE / 256;           // map edge in metres, metres per pixel at zoom 0
+const MC = window.MAPCFG, NOVY = MC.id === 'novy';  // chosen map (maps.js): Krynki or Novoinovka
+const SIZE = MC.size, MPP0 = SIZE / 256;        // map edge in metres, metres per pixel at zoom 0
 const $ = id => document.getElementById(id);
 const LL = (x, y) => L.latLng(y, x);
 const XY = ll => ({ x: ll.lng, y: ll.lat });
 const BOUNDS = L.latLngBounds(LL(0, 0), LL(SIZE, SIZE));
 const CRS = L.extend({}, L.CRS.Simple, { transformation: new L.Transformation(1 / MPP0, 0, -1 / MPP0, 256) });
 // tile pyramid: local build = 256px z0..5; the published artifact uses 512px tiles (window.TILESET)
-const TS = window.TILESET || { url: 'tiles/{l}/{z}/{x}/{y}.jpg', size: 256, zoomOffset: 0, minNative: 0, maxNative: 5 };
-const KEY = 'm252k-map';
+const TS = window.TILESET || { url: MC.base + 'tiles/{l}/{z}/{x}/{y}.jpg', size: 256, zoomOffset: 0, minNative: 0, maxNative: 5 };
+const KEY = MC.key;
 // what follows the player across devices (artifact db); the rest (view, layers, panels) stays per browser
 const SYNC_KEYS = ['weapon', 'gun', 'm', 'mAlt', 'mLock', 'targets', 'sel', 'shell', 'ring', 'tbl', 'user', 'ren', 'traj'];
 
 // ---------- state ----------
 const S = { weapon: 'M252', gun: {}, m: null, mAlt: '', mLock: false, targets: [], sel: null, shell: 'HE', ring: 'auto', tbl: 'wiu', layer: 'map', traj: 'hi',
-  rings: true, places: true, all: false, grid: true, roads: false, pos: false, view: null, user: [], ren: {}, panClosed: false, layClosed: true, updated: 0 };
+  rings: true, places: true, hex: true, all: false, grid: true, roads: false, pos: false, view: null, user: [], ren: {}, panClosed: false, layClosed: true, updated: 0 };
 if (window.innerWidth <= 760) S.panClosed = true; // phone: sheet starts folded to the solution
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
 const newId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -40,7 +41,7 @@ try {
   if (H.t) { S.targets = H.t.split(';').map(s => { const v = s.split(',').map(Number); return mkTarget(v[0], v[1], v.length > 2 ? v[2] : ''); }); S.sel = S.targets[0].id; }
   if (H.shell && T[H.shell]) S.shell = H.shell;
   if (H.layer) S.layer = H.layer;
-  if (H.z) { const c = (H.c || '2176,2176').split(',').map(Number); S.view = { c: { lat: c[1], lng: c[0] }, z: +H.z }; }
+  if (H.z) { const c = (H.c || SIZE / 2 + ',' + SIZE / 2).split(',').map(Number); S.view = { c: { lat: c[1], lng: c[0] }, z: +H.z }; }
 } catch (e) {}
 if (!S.targets.some(t => t.id === S.sel)) S.sel = S.targets.length ? S.targets[S.targets.length - 1].id : null;
 let fitted = false, arm = null, dragId = null;
@@ -97,7 +98,7 @@ const tiles = n => L.tileLayer(TS.url.replace('{l}', n), { tileSize: TS.size, zo
 // two views: «Карта» (the in-game map, red zones drawn in it) and «Объём» (terrain texture + full-resolution ground,
 // buildings with real roofs, shadows and trees from the game models — vol.js) with the red zones as vectors on top
 TL.map = tiles('map');
-const ground = () => window.GroundLayer ? [new window.GroundLayer({ bounds: BOUNDS })] : [];
+const ground = () => window.GroundLayer && MC.ground ? [new window.GroundLayer({ bounds: BOUNDS })] : [];
 TL.vol = L.layerGroup([tiles('sat'), ...ground(), ...(window.VolLayer ? [new window.VolLayer({ bounds: BOUNDS })] : [])]);
 function setLayer(n) {
   if (n === 'sat' || n === 'relief') n = n === 'sat' ? 'vol' : 'map'; // views removed in v14
@@ -113,7 +114,8 @@ L.rectangle(BOUNDS, { color: '#000', weight: 2, fill: false, interactive: false 
 // Frames measured on the map texture (centres of its 11 m red lines). Rules from WIU_Core Scripts/Game/Approach/WIU_ApproachZones.c:
 // the enemy cannot spawn or build in the approach; artillery, mortars and drones do no damage while the shooter is within 400 m of a zone.
 // Map 0.1.41 (Dec 2026): frames moved — SW x<=454 y<=952 (was 655/999), NE x>=3761 y>=3871 (was 3297/3649).
-const ZONES = [{ x0: -1e5, y0: -1e5, x1: 454, y1: 952 }, { x0: 3761, y0: 3871, x1: 1e5, y1: 1e5 }];
+// WIU #2 Hardcore has neither the approach nor the 400 m rule (WIU_Hardcore Scripts/Game/Hardcore/WIU_HexNoApproach.c): no zones on Novoinovka.
+const ZONES = NOVY ? [] : [{ x0: -1e5, y0: -1e5, x1: 454, y1: 952 }, { x0: 3761, y0: 3871, x1: 1e5, y1: 1e5 }];
 const APPROACH = 200, STANDOFF = 400;
 const zoneDist = p => Math.min(...ZONES.map(z => Math.hypot(Math.max(z.x0 - p.x, 0, p.x - z.x1), Math.max(z.y0 - p.y, 0, p.y - z.y1))));
 const zoneSvg = L.svg({ padding: 0.5 });
@@ -144,6 +146,23 @@ function zoneLayer() {
   return g;
 }
 TL.vol.addLayer(zoneLayer());
+// ---------- «Соты» (WIU #2 Hardcore): 36 hexes, capture circles of 100 m; who holds a zone changes every match and is not drawn ----------
+const CAPTURE = 100;
+const hexLayer = L.layerGroup();
+function drawHex() {
+  hexLayer.clearLayers();
+  const H = window.HEX;
+  if (!H || !S.hex) { map.removeLayer(hexLayer); return; }
+  const R = H.w / Math.sqrt(3), opt = { interactive: false };
+  for (const pass of [0, 1]) for (const c of H.cells) { // key zones last, so their outline stays on top
+    if (!!c.key !== !!pass) continue;
+    const pts = [0, 1, 2, 3, 4, 5].map(k => { const a = (30 + 60 * k) * Math.PI / 180; return LL(c.cx + R * Math.cos(a), c.cy + R * Math.sin(a)); });
+    L.polygon(pts, Object.assign(c.key ? { color: '#ffd24a', weight: 2.5, opacity: .9, fillColor: '#ffd24a', fillOpacity: .07 }
+      : { color: '#ffffff', weight: 1.25, opacity: .5, fill: !!c.mob, fillColor: '#ff2a1a', fillOpacity: .12 }, opt)).addTo(hexLayer);
+    if (!c.mob) L.circle(LL(c.x, c.y), Object.assign({ radius: CAPTURE, color: '#ffd24a', weight: 1.5, opacity: .8, dashArray: '5 5', fillColor: '#ffd24a', fillOpacity: .05 }, opt)).addTo(hexLayer);
+  }
+  hexLayer.addTo(map);
+}
 function initialView() {
   if (fitted || !map.getSize().x || !map.getSize().y) return;
   fitted = true;
@@ -278,8 +297,9 @@ function setArm(w) { arm = w; $('bPlaceM').classList.toggle('armed', w === 'm');
 // M252: only the WIU server table (Adult Mortars mod, data/wiu_table.js); the vanilla T stays in ballistics.js untouched, unused
 const TBL = () => S.weapon === 'D30' ? window.D30_T : (window.T_WIU || T);
 const shellTable = () => TBL()[S.shell] || null;
+const verified = ring => ((window.T_WIU_VERIFIED || {})[S.shell] || []).includes(String(ring));
 const TBL_NOTE = {
-  wiu: 'На сервере стоит мод Adult Mortars: мины летят почти вдвое дальше. HE на 4 кольцах сверено с книжкой и прицелом в игре; заряды с ≈ — расчёт, пока не сверены.',
+  wiu: 'На сервере стоит мод Adult Mortars: мины летят почти вдвое дальше. HE на 4 кольцах сверено с книжкой и прицелом в игре; заряды 0–3 (с ≈) расходятся с таблицами мода, местами на сотни тысячных, поэтому «Авто» берёт 4-й везде, где он достаёт.',
   d30: 'Лист стрельбы Д-30 из игры, один в один: ОФ, две страницы — 900–2700 и 2800–4700 м (+ край 4748 м на 45°), средняя дисперсия 60 м.',
   d30lo: 'Настильная (ниже 45°) — расчёт по параметрам снаряда из мода: 240 м/с, сопротивление 0,0008, 15 кг. Та же физика совпадает с замером навесной стрельбы в среднем до 3 м. Первый выстрел — пристрелочный.' };
 // Д-30 can also fire below 45° (barrel −5…85°): flat trajectory from the shell's physics (d30.js)
@@ -291,6 +311,11 @@ function solveFor(t) {
   const dh = altOf(t, t.alt).v - altOf(S.m, S.mAlt).v;
   if (!shellTable()) return { R, az, dh, out: [], best: null, msg: 'Для Illum на сервере WIU таблицы пока нет — сверяйся с подсказкой дальности в прицеле.' };
   const r = Object.assign({ R, az, dh }, solve(R, dh, S.shell, S.ring, TBL()));
+  if (S.weapon === 'M252' && r.best && !verified(r.best.ring)) { // charges 0-3 do not match the mod's own tables: take a verified one if it reaches
+    const v = S.ring === 'auto' && r.out.find(o => o.ok && verified(o.ring) && o.el <= 1540);
+    if (v) r.best = v;
+    else if (S.shell === 'HE' || S.shell === 'SMOKE') r.msg = [r.msg, 'Заряд ' + r.best.ring + '≈ неточный: угол может сильно врать, проверь по таблице в игре.'].filter(Boolean).join(' ');
+  }
   if (LOW()) {
     r.lo = window.D30X.lowSolve(R, dh); r.hi = r.best;
     if (isLo()) { r.best = r.lo.err ? null : { el: r.lo.el, ring: 'lo', tof: r.lo.tof, disp: Math.max(1, Math.round(r.lo.dR || 0)) }; r.msg = r.lo.err ? r.lo.msg : ''; }
@@ -440,7 +465,7 @@ function render(s, si) {
   if (LOW()) { $('rings').innerHTML = d30Rows(s); return; }
   $('rings').innerHTML = s.out.map(o => {
     const best = b && b.ring === o.ring;
-    const unv = S.weapon === 'M252' && !((window.T_WIU_VERIFIED || {})[S.shell] || []).includes(String(o.ring));
+    const unv = S.weapon === 'M252' && !verified(o.ring);
     const lab = (W().charges ? o.ring : W().shells[0][1]) + (unv ? '≈' : ''), top = o.max;
     if (!o.ok) return `<div class="ring na"><span class="n">${lab}</span><span>${o.min}–${top} м</span><span class="el">—</span><span></span><span></span></div>`;
     const warn = o.el < 800 || o.el > 1540 ? ' !' : '';
@@ -571,7 +596,7 @@ function resetCorr() { const st = selT(); if (st) { st.x = st.x0; st.y = st.y0; 
 
 // ---------- places ----------
 // base = permanent map locations (Церковь, Аэропорт…); others come from the mod layers and show only with "Все ориентиры"
-const KIND = { base: 'точка карты', village: 'застройка', poi: 'ориентир', bridge: 'мост', cross: 'перекрёсток', user: 'своя точка' };
+const KIND = { base: NOVY ? 'зона' : 'точка карты', relay: 'ретранслятор', depot: 'склад снабжения', village: 'застройка', poi: 'ориентир', bridge: 'мост', cross: 'перекрёсток', user: 'своя точка' };
 const pid = p => p.kind + ':' + p.x + ':' + p.y;
 function allPlaces() {
   return (window.PLACES || []).concat(S.user.map(u => Object.assign({ kind: 'user' }, u)))
@@ -587,9 +612,9 @@ function drawPlaces() {
   placeLayer.clearLayers();
   if (S.places) for (const h of HQ) L.circle(LL(h[0], h[1]), { radius: TRIGGER, color: '#ffd24a', weight: 1.5, opacity: .85, dashArray: '5 5', fillColor: '#ffd24a', fillOpacity: .06, interactive: false }).addTo(placeLayer);
   for (const p of allPlaces()) {
-    const main = p.kind === 'base' || p.kind === 'user', hq = p.kind === 'base' && hqAt(p);
+    const main = ['base', 'user', 'relay', 'depot'].includes(p.kind) || !!p.named, hq = p.kind === 'base' && hqAt(p);
     if (main ? !S.places : !S.all) continue;
-    const html = main ? `<span class="lbl ${p.kind}${hq ? ' hq' : ''}">${esc(p.label)}</span>` : `<span class="dotl">${p.kind === 'cross' ? '' : esc(p.label)}</span>`;
+    const html = main ? `<span class="lbl ${p.zone ? 'zone' : p.named ? 'poi named' : p.kind}${p.key ? ' key' : ''}${hq ? ' hq' : ''}">${esc(p.label)}</span>` : `<span class="dotl">${p.kind === 'cross' ? '' : esc(p.label)}</span>`;
     const m = L.marker(LL(p.x, p.y), { icon: L.divIcon({ className: 'pinwrap', html, iconSize: [0, 0] }), keyboard: false, zIndexOffset: main ? 0 : -200 });
     m.bindPopup(() => `<b>${esc(p.label)}</b><div class="g">${g4(p)} · h ${fmtH(heightAt(p))} м · ${KIND[p.kind] || ''}</div>` +
       (hq ? `<div class="pr">▲ Главная палатка (штаб) — ставится при захвате ровно здесь, в центре триггера ${TRIGGER} м</div>` : '') +
@@ -608,7 +633,10 @@ document.addEventListener('click', e => {
 
 // ---------- Д-30 positions (tools/build_d30.py): best spots for each side + heat of the good ones ----------
 const posLayer = L.layerGroup();
-const SIDE = { sw: 'ЮЗ', ne: 'СВ' };
+const SIDE = { sw: 'ЮЗ', ne: 'СВ', nw: 'СЗ', se: 'ЮВ' };
+// on Novoinovka «СЗ2» would read as zone C32: number the positions Д1…Д14 there, NW half first
+const posName = p => NOVY ? 'Д' + (p.n + (p.side === 'se' ? D30POS.pos.filter(q => q.side === 'nw').length : 0)) : SIDE[p.side] + p.n;
+const SIDE_TXT = { sw: 'южный берег, база ЮЗ', ne: 'северный берег, база СВ', nw: 'половина карты у базы СЗ', se: 'половина карты у базы ЮВ' };
 map.createPane('heat').style.zIndex = 350; // under the lines and circles (overlayPane 400)
 let heatUrl = null;
 function drawPos() {
@@ -618,7 +646,7 @@ function drawPos() {
   if (!heatUrl && window.D30X) heatUrl = window.D30X.heat();
   if (heatUrl) L.imageOverlay(heatUrl, BOUNDS, { interactive: false, className: 'heat', pane: 'heat' }).addTo(posLayer);
   for (const p of D.pos) {
-    const m = L.marker(LL(p.x, p.y), { icon: L.divIcon({ className: 'pinwrap', html: `<span class="pin pos ${p.side}">${SIDE[p.side]}${p.n}</span>`, iconSize: [0, 0] }), keyboard: false, zIndexOffset: 500 });
+    const m = L.marker(LL(p.x, p.y), { icon: L.divIcon({ className: 'pinwrap', html: `<span class="pin pos ${p.side}">${posName(p)}</span>`, iconSize: [0, 0] }), keyboard: false, zIndexOffset: 500 });
     m.bindPopup(() => posPopup(p), { maxWidth: 300, autoPanPaddingTopLeft: [20, 80], autoPanPaddingBottomRight: [window.innerWidth > 760 ? 390 : 20, 20] });
     m.addTo(posLayer);
   }
@@ -629,8 +657,8 @@ function posPopup(p) {
   const dist = q => Math.hypot(q.x - p.x, q.y - p.y), nm = q => esc(S.ren[pid(q)] || q.name);
   const ok = caps.filter(q => dist(q) >= 900 && dist(q) <= 4700), near = caps.filter(q => dist(q) < 900), far = caps.filter(q => dist(q) > 4700);
   const seen = Math.round(p.exp * D.obs);
-  return `<b>Позиция Д-30 · ${SIDE[p.side]}-${p.n}</b><div class="g">${g4(p)} · h ${fmtH(p.h)} м · ${p.side === 'sw' ? 'южный берег, база ЮЗ' : 'северный берег, база СВ'}</div>` +
-    `<div class="pr">Видно ${seen ? `примерно с <b>${seen}</b> из ${D.obs}` : '<b>ни с одной</b>'} точки обзора (базы, дороги, высоты)<br>` +
+  return `<b>Позиция Д-30 · ${NOVY ? posName(p) : SIDE[p.side] + '-' + p.n}</b><div class="g">${g4(p)} · h ${fmtH(p.h)} м · ${SIDE_TXT[p.side]}</div>` +
+    `<div class="pr">Видно ${seen ? `примерно с <b>${seen}</b> из ${D.obs}` : '<b>ни с одной</b>'} точки обзора (${NOVY ? 'зоны' : 'базы'}, дороги, высоты)<br>` +
     `Лес и дома в 8–28 м: <b>${Math.round(p.cover * 100)}%</b> · уклон <b>${p.slope}°</b><br>` +
     `Подъезд от дороги: <b>${p.road} м</b><br>` +
     `Навесом достаёт <b>${ok.length}</b> из ${caps.length} точек` +
@@ -708,7 +736,7 @@ function applyRemote(d) {
   const [db, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
   const uid = user ? await user.id() : null;
   if (!db || !uid) return;
-  let ref; try { ref = db.doc('data/users/' + uid + '/state'); } catch (e) { return; }
+  let ref; try { ref = db.doc('data/users/' + uid + '/' + MC.doc); } catch (e) { return; }
   syncState('', 'подключаю аккаунт…');
   const slow = setTimeout(() => syncState('warn', 'аккаунт не отвечает — сохранено в браузере'), 10000);
   let first = true;
@@ -794,11 +822,15 @@ $('tAlt').addEventListener('input', e => { const st = selT(); if (st) { st.alt =
 $('cText').addEventListener('input', corrPreview); $('cRange').addEventListener('input', corrPreview); $('cLat').addEventListener('input', corrPreview);
 $('cText').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyCorr(); } });
 $('cGo').onclick = applyCorr; $('cApply').onclick = applyCorr; $('cReset').onclick = resetCorr;
-for (const [id, key] of [['showRings', 'rings'], ['showPlaces', 'places'], ['showAll', 'all'], ['showGrid', 'grid'], ['showRoads', 'roads'], ['showPos', 'pos']]) {
+for (const [id, key] of [['showRings', 'rings'], ['showHex', 'hex'], ['showPlaces', 'places'], ['showAll', 'all'], ['showGrid', 'grid'], ['showRoads', 'roads'], ['showPos', 'pos']]) {
   $(id).checked = !!S[key];
-  $(id).onchange = e => { S[key] = e.target.checked; drawPlaces(); drawRoads(); drawPos(); drawGrid(); update(false); save(); };
+  $(id).onchange = e => { S[key] = e.target.checked; drawHex(); drawPlaces(); drawRoads(); drawPos(); drawGrid(); update(false); save(); };
 }
 if (!window.D30POS) $('showPos').closest('label').remove();
+if (window.HEX) $('hexLab').hidden = false;
+setSeg('mapSeg', MC.id);
+$('mapSeg').addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) { save(); window.switchMap(b.dataset.v); } });
+document.title = 'M252 · ' + MC.name; $('brandMap').textContent = ' · ' + MC.title; $('bigTitle').textContent = NOVY ? MC.name : 'Krynki';
 document.addEventListener('keydown', e => {
   if ((e.target.closest && e.target.closest('input,select,textarea')) || e.ctrlKey || e.metaKey || e.altKey) { if (e.key === 'Escape' && e.target.blur) e.target.blur(); return; }
   if ($('dHere').open) return;
@@ -823,14 +855,19 @@ document.addEventListener('visibilitychange', wakeUp);
 const M = window.HM_META;
 $('about').innerHTML = `Мир ${M.size}×${M.size} м, (0,0) — юго-западный угол, X → восток, Y → север; сетка игры = метры.<br>
 Heightmap ${M.w}×${M.h} точек, шаг ${M.cell} м, высоты ${M.min.toFixed(1)}…${M.max.toFixed(1)} м.<br>
-Д-30: лист стрельбы ОФ из игры один в один, обе страницы (900–2700 и 2800–4700 м); сервер строит его скриптом WIU_D30Ballistics по замеру полёта. Ветер на снаряды не действует (WIU_Weapon).
+Д-30: лист стрельбы ОФ из игры один в один, обе страницы (900–2700 и 2800–4700 м); сервер строит его скриптом WIU_D30Ballistics по замеру полёта. ${NOVY ? '' : 'Ветер на снаряды не действует (WIU_Weapon).'}
 Настильная траектория (ниже 45°) — расчёт по снаряду из мода (240 м/с, сопротивление 0,0008, 15 кг); проверка трассы — по рельефу, домам и кронам (клетка 4 м, ≈).
-«Позиции Д-30» — места, которые меньше всего видно с баз, дорог и высот, ровные, рядом с лесом или домами и с подъездом от дороги, дальше 400 м от сейфзон; ЮЗ — южный берег, СВ — северный.<br>
-«Карта» — игровая карта мода, «Объём» — вид сверху: текстура земли, крыши, постройки и деревья по 3D-моделям игры, с тенями.<br>
+` + (NOVY ? `«Позиции Д-30» — места, которые меньше всего видно с зон, дорог и высот, ровные, рядом с лесом или домами и с подъездом от дороги, не ближе 500 м к своей базе (ближе лагерь не ставится); СЗ и ЮВ — половины карты у баз.<br>
+«Игровая» — карта из мода, «Объём» — вид сверху: текстура земли, крыши, постройки и деревья по 3D-моделям игры, с тенями.<br>
+«Соты» — 36 зон режима, жёлтые — ключевые (×3 очка); пунктирный круг 100 м — точка захвата; красным залиты зоны главных баз. Кто чем владеет, решается в каждом матче, поэтому не показано.<br>
+Правила 400 м, как на Крынках, здесь нет. На этом сервере ветер сносит мины, таблица миномёта его не учитывает: первый выстрел пристрелочный, дальше «Поправка по разрыву». Снаряд Д-30 ветер не сносит.<br>
+Зоны, базы, ретрансляторы и склады — точные координаты из сценария WIU_Hardcore_Novyinovka; названия — с карты мода.<br>
+` : `«Позиции Д-30» — места, которые меньше всего видно с баз, дорог и высот, ровные, рядом с лесом или домами и с подъездом от дороги, дальше 400 м от сейфзон; ЮЗ — южный берег, СВ — северный.<br>
+«Игровая» — карта из мода, «Объём» — вид сверху: текстура земли, крыши, постройки и деревья по 3D-моделям игры, с тенями.<br>
 Красные зоны (правила WIU_Core): сплошная рамка — сейфзона главной базы; штриховка 200 м — подступы (противник не спавнится и не строит, через 30 с виден на карте); пунктир 400 м — орудие, миномёт или дрон ближе этой линии к любой зоне урона не наносят.<br>
 Точки карты (базы, оперативные базы, ретрансляторы) — точные координаты из сценария WIU_Krynki_Conflict; остальные ориентиры — из объектов мода карты. Позывные баз меняются каждую игру, их здесь нет; ✎ в «Я здесь» — своё название.<br>
-Миномёт, замок и цели сохраняются: в аккаунте claude.ai (видно с телефона и ПК) или, если аккаунт недоступен, в этом браузере.`;
+`) + `Миномёт, замок и цели сохраняются: в аккаунте claude.ai (видно с телефона и ПК) или, если аккаунт недоступен, в этом браузере.`;
 buildWeaponUI();
-renderTable(); drawRoads(); drawPlaces(); drawGrid(); update(false);
+renderTable(); drawHex(); drawRoads(); drawPlaces(); drawGrid(); update(false);
 loadHM().then(() => update(false)).catch(err => { note('Высоты не загрузились (' + err.message + ') — вводи h вручную.'); });
 if (window.D30X) window.D30X.load().then(() => { drawPos(); update(false); }).catch(err => console.warn('d30 data', err));

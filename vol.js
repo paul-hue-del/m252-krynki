@@ -2,7 +2,7 @@
 /* Full-resolution terrain texture (0.25 m/px) from ground/<C>_<G>.webp blocks of 512 m (tools/build_ground.py).
    Drawn under «Объём» from tile zoom 3 up; below that the ordinary 'sat' tiles show. */
 (function () {
-  const SIZE = 4352, MPP0 = SIZE / 256, BLOCK = 512, PPM = 4, NB = Math.ceil(SIZE / BLOCK);
+  const SIZE = window.MAPCFG.size, MPP0 = SIZE / 256, BLOCK = 512, PPM = 4, NB = Math.ceil(SIZE / BLOCK);
   const base = window.GROUND_BASE || 'ground/';
   const cache = new Map(); // key -> {p: Promise<Image>, t: last use}
   function block(c, g) {
@@ -54,11 +54,11 @@
 /* «Объём» — top-down view with real roofs: sprites rendered from the game models (tools/build_roofs.py),
    lit per instance (the sun stays in the same place whatever the building's yaw), extruded shadows, tree crowns.
    Data: window.ROOFS (data/roofs.js) + atlases data/roofs_rgba.webp (albedo + coverage), data/roofs_nrm.webp (normals).
-   World: metres from the SW corner, x east, y north. Leaflet CRS.Simple, 17 m per pixel at zoom 0. */
+   World: metres from the SW corner, x east, y north. Leaflet CRS.Simple, SIZE / 256 m per pixel at zoom 0 (Krynki 17, Novoinovka 16). */
 (function () {
   const R = window.ROOFS;
   if (!R) return;
-  const SIZE = 4352, MPP0 = SIZE / 256;
+  const SIZE = window.MAPCFG.size, MPP0 = SIZE / 256;
   const SUN_AZ = 315 * Math.PI / 180, SUN_ALT = 42 * Math.PI / 180;  // light from the north-west, shadows to the south-east
   const SH = 1 / Math.tan(SUN_ALT);
   const SHX = -Math.sin(SUN_AZ) * SH, SHY = Math.cos(SUN_AZ) * SH;   // shadow offset per metre of height (screen x, screen y)

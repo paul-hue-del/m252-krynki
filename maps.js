@@ -3,7 +3,7 @@
    Each map has its own folder (base), its own saved state (key) and its own rules; the ballistic tables are shared. */
 window.MAPS = {
   krynki: { name: 'Крынки', title: 'KRYNKI', server: 'WIU #1 · Conflict', size: 4352, base: '', key: 'm252k-map', doc: 'state', ground: true },
-  novy: { name: 'Новоиновка', title: 'НОВОИНОВКА', server: 'WIU #2 · Hardcore «Соты»', size: 4096, base: 'novy/', key: 'm252k-map-novy', doc: 'state-novy', ground: false },
+  novy: { name: 'Новоивановка', title: 'НОВОИВАНОВКА', server: 'WIU #2 · Hardcore «Соты»', size: 4096, base: 'novy/', key: 'm252k-map-novy', doc: 'state-novy', ground: false },
 };
 (function () {
   const KEY = 'm252k-which';

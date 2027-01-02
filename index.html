@@ -173,6 +173,8 @@ td:first-child,th:first-child{text-align:left}
 #map.overview .lbl[data-short]{transform:translate(-50%,-50%);font-size:0;padding:2px 4px}
 #map.overview .lbl[data-short]:before{display:none}
 #map.overview .lbl[data-short]:after{content:attr(data-short);font:600 10px var(--mono)}
+#map.overview .lbl.zone:not(.key){transform:translate(-50%,-50%);font-size:0;padding:12px;border:0;background:none}
+#map.overview .lbl.zone:not(.key):before{left:50%;margin-left:-3px}
 .lbl.user{border-left-color:var(--user)}
 .lbl.zone{border-left-color:var(--muted);font-weight:600}
 .lbl.zone.key{border-left-color:#ffd24a;color:#ffe08a}
@@ -245,7 +247,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 <header class="bar">
   <div class="brand"><div class="logo">81</div><div><b>M252<span class="full" id="brandMap"> · KRYNKI</span></b><span>миномёт · гаубица</span></div></div>
   <div class="grp"><span class="cap">Карта</span>
-    <div class="seg" id="mapSeg"><button data-v="krynki" title="Сервер WIU #1">Крынки</button><button data-v="novy" title="Сервер WIU #2 · Hardcore">Новоиновка</button></div></div>
+    <div class="seg" id="mapSeg"><button data-v="krynki" title="Сервер WIU #1">Крынки</button><button data-v="novy" title="Сервер WIU #2 · Hardcore">Новоивановка</button></div></div>
   <div class="grp"><span class="cap">Подложка</span>
     <div class="seg" id="layers"><button data-l="map" class="on">Игровая</button><button data-l="vol">Объём</button></div></div>
   <div class="sp"></div>
